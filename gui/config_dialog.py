@@ -1,2 +1,2 @@
-# Form for all user inputs, with defaults, save and load as JSON.
+# Form for all user inputs, with defaults.
 # Owner: Member 5 (Phase 0)

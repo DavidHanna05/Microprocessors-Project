@@ -15,7 +15,6 @@ Requires Python 3.11+. No packages to install.
 | `core/` | Simulation logic (no GUI code) | Everyone |
 | `gui/` | Main window, base panel, config dialog | Members 4, 5 |
 | `gui/panels/` | One display panel per member | Everyone |
-| `configs/` | Saved configurations (JSON) | |
 | `tests/programs/` | Test programs (.txt) | Everyone |
 | `docs/` | Report and screenshots | Everyone |
 
