@@ -5,31 +5,52 @@ if your code follows the interfaces below, all parts will fit together when we m
 
 ## The project
 
-A Python + Tkinter GUI simulator of the Tomasulo algorithm (course brief: CSEN 702 project requirements).
+A simulator of the Tomasulo algorithm (course brief: CSEN 702 project requirements).
 It loads a MIPS program from a .txt file and shows, cycle by cycle, the instruction queue, every
 reservation station and buffer, both register files, the cache, and the CDB.
 
 - **Deadline:** submission Thu 10 Dec 2026, 11:59 PM. Evaluation 12-19 Dec: **every member must be able
   to explain every part**, so keep code simple and commented.
-- **Python 3.10+**, standard library only (Tkinter, unittest, struct). No pip packages.
+- **Language:** the simulation core is **Java 17+, standard library only** (no Maven/Gradle, no JUnit).
+  The **front end will be React/JavaScript; it is on hold**: do not write UI code yet. The core must work
+  and be fully tested without any UI.
 - **Source of truth, in this order:** (1) the project brief, (2) Lectures 11-12 and 13 (Tomasulo),
   (3) Lectures 1-3 (MIPS, pipeline, 2-bit predictor), (4) this file. If the brief says nothing,
   follow the lecture. If you find a contradiction, ask the team before coding around it.
 - **Tracker (tasks, conventions, tests):** the team Google Sheet. Update your task status there.
 
+## Build and run the tests
+
+Needs a JDK 17 or newer (`javac -version`). From the project folder, in PowerShell or Git Bash:
+```
+javac --release 17 -d out src/core/*.java tests/core/*.java tests/testing/*.java
+java -cp out testing.TestRunner              # all tests
+java -cp out testing.TestRunner Memory       # only test classes whose name contains "Memory"
+```
+`out/` holds the compiled classes (git-ignored). Delete it if you rename or delete a test class.
+
 ## Rules for writing code (for humans and for Claude)
 
 1. **Comment every line or small block** with a short end-of-line comment saying what it does,
    like the existing files. We must explain our code line by line in the evaluation.
-2. **Only edit your own files** (see "Who owns what"). Changing a shared file (`core/instruction.py`,
-   `core/config.py`, `core/engine.py`) needs the team's agreement first.
-3. **`core/` never imports Tkinter.** All logic lives in `core/`; `gui/` only draws snapshots.
-4. **Panels never compute anything.** A panel only copies values from the snapshot into a table.
-5. **Every component inherits `Component`** from `core/engine.py` and only talks to other parts through
-   `self.engine` (`self.engine.get("registers")`, `self.engine.broadcast(...)`, ...).
-6. **Write a test for every step** in `tests/test_<your_part>.py` (unittest). Use small fake
-   components for the parts you depend on so you can test alone. Run all tests:
-   `python -m unittest discover -s tests -t .`
+2. **Only edit your own files** (see "Who owns what"). Changing a shared file (`Instruction`,
+   `IssuedInstruction`, `Opcodes`, `OpType`, `StationKind`, `Operand`, `ReadyResult`, `ResultSource`,
+   `Config`, `Component`, `Engine`) needs the team's agreement first.
+3. **`src/core/` has no UI code.** All logic lives in `core`; the front end will only draw snapshots.
+4. **The front end never computes anything.** It only copies values from the snapshot into tables.
+   So everything a table needs must be in your component's `snapshot()`.
+5. **Every component extends `Component`** (`src/core/Component.java`) and only talks to other parts
+   through `engine` (`RegisterFiles regs = engine.get("registers");`, `engine.broadcast(...)`, ...).
+6. **Write a test for every step** in `tests/core/<YourPart>Test.java` (package `core`). How tests work:
+   - Every public method whose name starts with `test` is a test; a new object is made for each one,
+     so fields set in the constructor/field initializers act as `setUp`.
+   - Use the checks in `tests/testing/Assert.java`: `import static testing.Assert.*;` then
+     `assertEquals`, `assertTrue`, `assertFalse`, `assertNull`, `assertClose`, `assertArrayEquals`,
+     `assertThrows`, `bytes(0x40, 0x04, ...)`. `assertEquals(5, x)` works whether x is an int or a long.
+   - To test alone, make an `Engine` with your component plus small **fake components** for the parts
+     you depend on (a fake is a tiny class that `extends Component`, or extends the real class and
+     overrides a method). See `SharedCodeTest.Recorder` and `MemoryTest.makeMemory` for examples:
+     `new Engine(new Config(), List.of(), e -> { e.addComponent("registers", new FakeRegisters(e)); })`.
 7. **Git:** never push to `main`. Work on your branch (`feature/parser`, `feature/rs`,
    `feature/memory`, `feature/cache-regs`, `feature/branch`), open a pull request, and have someone
    from another part review it.
@@ -37,24 +58,42 @@ reservation station and buffer, both register files, the cache, and the CDB.
 ## Folder structure
 
 ```
-main.py                    Starts the GUI
-core/                      Simulation logic (no GUI)
-  instruction.py           SHARED: Instruction, IssuedInstruction, opcode tables   (done)
-  config.py                SHARED: Config, all user-entered values                 (done)
-  engine.py                SHARED: Component base class + Engine cycle loop        (done)
-  parser.py, issue.py      Member 1
-  stations.py, cdb.py      Member 2
-  load_store.py, memory.py Member 3
-  cache.py, registers.py   Member 4
-  branch.py, pipeline.py   Member 5
-  simulator.py             Member 1 (at integration): build() that registers all components
-gui/
-  panel.py, main_window.py Member 4 (shared GUI, build first)
-  config_dialog.py         Member 5 (shared GUI, build first)
-  panels/*.py              one panel per member (see each member's steps)
-tests/                     test_*.py files + programs/*.txt test programs
-docs/                      report and screenshots
+src/core/                      Simulation logic (package core), no UI
+  Opcodes.java OpType.java StationKind.java     SHARED: opcode tables and helpers      (done)
+  Instruction.java IssuedInstruction.java       SHARED: instruction records             (done)
+  Operand.java ReadyResult.java ResultSource.java  SHARED: small types between parts    (done)
+  Config.java                  SHARED: all user-entered values                          (done)
+  Component.java Engine.java   SHARED: Component base class + Engine cycle loop         (done)
+  Parser.java, IssueUnit.java                   Member 1
+  ReservationStations.java, CDB.java            Member 2
+  LoadStoreBuffers.java, Memory.java            Member 3   (Memory done, steps 1-2)
+  Cache.java, RegisterFiles.java                Member 4
+  BranchUnit.java, Pipeline.java                Member 5
+  Simulator.java               Member 1 (at integration): build(engine) that registers all components
+tests/
+  core/<Part>Test.java         tests, one file per part (package core)
+  testing/                     TestRunner + Assert (shared)
+  programs/*.txt               test programs
+docs/                          report and screenshots
+(front end)                    React, later; folder to be decided
 ```
+
+## Java conventions used everywhere
+
+- **Values:** integer register values are `Long`, FP register values are `Double`; anything that can
+  be either (CDB values, operands, results) has type `Number`. Check with `value instanceof Double`
+  or read with `value.longValue()` / `value.doubleValue()`.
+- **Data holders use public fields** (`Config`, `IssuedInstruction`): `config.cacheSize`,
+  `record.execStart = cycle;`. Everything else uses methods.
+- **Cycle fields of `IssuedInstruction` are `int`, 0 = "not yet"** (cycles start at 1), so there are no nulls:
+  `record.execEnd > 0 && record.execEnd < cycle`.
+- **Errors:** bad input → `throw new IllegalArgumentException("clear message")` (Python's `ValueError`).
+- **Snapshots** (`snapshot()` returns `Map<String, Object>`): build **new** maps/lists every call (the
+  engine keeps every cycle's snapshot, they must never change later), and put only `String`, `Number`,
+  `Boolean`, `null`, `List` and `Map` inside, so the snapshot can be sent to the React front end as JSON.
+  Use `LinkedHashMap` so keys keep their order.
+- **Names:** classes `PascalCase`, methods and fields `camelCase`. Component names in the engine stay
+  the strings below (`"load_store"`, ...).
 
 ## Agreed conventions (do not change without the team)
 
@@ -65,26 +104,26 @@ docs/                      report and screenshots
 - An instruction issued in cycle N starts executing in **N+1 at the earliest**.
 - A value broadcast on the CDB in cycle N lets a waiting station start executing in **N+1**
   (Lecture 11-12: L2 writes in cycle 5, MUL starts in 6). **Record the cycle an operand arrived** and
-  only start when `arrival_cycle < cycle`, because write result runs before execute in the same cycle.
+  only start when `arrivalCycle < cycle`, because write result runs before execute in the same cycle.
 - An instruction issued in the **same** cycle as a broadcast receives that value at issue (Lecture
   11-12, cycle 4). This happens automatically because write result runs before issue.
-- Execution of latency L starting in cycle S ends in cycle **S+L-1** (`exec_end`). Its result can be
-  written at the earliest in **exec_end + 1**.
+- Execution of latency L starting in cycle S ends in cycle **S+L-1** (`execEnd`). Its result can be
+  written at the earliest in **execEnd + 1**.
 - A station/buffer is freed in the cycle it writes and can take a new instruction **next cycle**
   (mark it free from `cycle + 1`).
-- **CDB:** one broadcast per cycle. If several results are ready, the **oldest** (smallest `issue_no`)
+- **CDB:** one broadcast per cycle. If several results are ready, the **oldest** (smallest `issueNo`)
   wins; the others wait. Stores and branches do not use the CDB.
 - **Stores** execute once both address and value are ready, then write to memory in the next cycle
   (Lecture 13: S.D executes 16, writes 17).
 
-**Instructions** (`core/instruction.py`): ADD.D SUB.D MUL.D DIV.D ADD.S SUB.S MUL.S DIV.S, ADDI SUBI
+**Instructions** (`Opcodes.java`): ADD.D SUB.D MUL.D DIV.D ADD.S SUB.S MUL.S DIV.S, ADDI SUBI
 (32-bit, sign-extended) DADDI DSUBI (64-bit), LW LD L.S L.D, SW SD S.S S.D, BEQ BNE BEQZ BNEZ.
 - All instructions, integer included, enter Tomasulo (brief overrides the lecture). Integer ALU ops
   use I stations; DIV shares the M stations; branches use B stations.
 - Registers R0-R31 and F0-F31 (separate files). R0 is always 0; writes to R0 are ignored.
-- Integer values are Python ints kept in range with `wrap_int(value, INT_RESULT_BITS[op])`
-  (64 bits for loads). FP values are Python floats; `.S` results are rounded to 32-bit float
-  (`struct.unpack(">f", struct.pack(">f", x))[0]`).
+- Integer values are `long`s kept in range with `Opcodes.wrapInt(value, Opcodes.INT_RESULT_BITS.get(op))`
+  (64 bits for loads; Java `long` arithmetic already wraps at 64 bits). FP values are `double`s;
+  `.S` results are rounded to 32-bit float with `(double) (float) x`.
 
 **Input format** (Lectures 1-3): `L.D F4, 0(R2)`, `MUL.D F0, F4, F6`, `ADDI R1, R0, #8`,
 `BNE R1, R2, LOOP`, `BNEZ R1, LOOP`. One instruction per line, `LABEL:` on its own line or before an
@@ -93,11 +132,12 @@ comments (`;` or `//`) ignored.
 
 **Memory and cache:**
 - Memory is a byte array (one byte per address), **big-endian**: the most significant byte is at the
-  lowest address. Floats use IEEE 754 (`struct` formats `>f` 4 bytes, `>d` 8 bytes).
-  LW/SW/L.S/S.S access 4 bytes, LD/SD/L.D/S.D access 8 bytes. LW sign-extends to 64 bits.
+  lowest address. Floats use IEEE 754 (`ByteBuffer.putFloat` 4 bytes, `putDouble` 8 bytes; a
+  `ByteBuffer` is big-endian by default). LW/SW/L.S/S.S access 4 bytes, LD/SD/L.D/S.D access 8 bytes.
+  LW sign-extends to 64 bits. Java bytes are signed: show them as 0-255 with `b & 0xFF`.
 - Effective address = offset + base register.
 - Cache: fully associative, starts empty, LRU replacement, write-back with write-allocate.
-  block number = address // block_size. A hit means the block is in the cache.
+  block number = address / blockSize. A hit means the block is in the cache.
   An access spanning two blocks counts as two block accesses (times added).
 - **Load/store time** = its own latency (address calculation) + cache time
   (hit latency on a hit; hit latency + miss penalty on a miss), for each block touched.
@@ -109,209 +149,232 @@ comments (`;` or `//`) ignored.
 **Branches:** 2-bit predictor per branch address (a prediction changes only after two misses in a
 row, Lecture 3), starting state agreed by the team (default: weakly not taken). Instructions after a
 branch are issued on the predicted path but **do not start executing until the branch resolves** (no
-speculation). The branch resolves in its write-result step (exec_end + 1). On a misprediction: call
-`engine.flush(branch_issue_no)`, restore the register status checkpoint taken when the branch issued,
+speculation). The branch resolves in its write-result step (execEnd + 1). On a misprediction: call
+`engine.flush(branch.issueNo)`, restore the register status checkpoint taken when the branch issued,
 and redirect the issue unit to the correct instruction.
 
 **Regular pipeline mode** (Lecture 3): IF ID EX MEM WB in order, FP ops repeat EX for their latency,
 the divider is not pipelined, RAW stalls in ID with forwarding. Output is a stall table like Lecture 3
-slide 85. It is a separate simulator (`core/pipeline.py`) and does not use Tomasulo components.
+slide 85. It is a separate simulator (`Pipeline.java`) and does not use Tomasulo components.
 
 ## Shared code you will use (already written)
 
-### `core/instruction.py`
-- `Instruction` (frozen, one per program line): `index`, `opcode`, `dest`, `src1`, `src2`,
-  `immediate`, `target_label`, `target_index`, `label`, `raw`; properties `op_type`, `station_kind`,
-  `access_size`, `sources`.
-  Field use per type: ALU `dest, src1, src2`; ADDI-type `dest, src1, immediate`; load
-  `dest, src1=base, immediate=offset`; store `src1=base, src2=value register, immediate=offset`;
-  branch `src1, src2 (None for BEQZ/BNEZ), target_label, target_index`.
-- `IssuedInstruction` (one per issue): `issue_no`, `instruction`, `iteration`, `tag`, `issue_cycle`,
-  `exec_start`, `exec_end`, `write_cycle`, `flushed`; `finished`, `is_older_than(other)`.
-- Tables/helpers: `OPCODES`, `OpType`, `StationKind`, `STATION_FOR`, `ACCESS_SIZE`, `INT_RESULT_BITS`,
-  `normalize_opcode(text)`, `make_tag(kind, n)`, `register_file_of(reg)`, `wrap_int(value, bits)`.
+### `Opcodes`, `OpType`, `StationKind`
+- `OpType`: `FP_ADD FP_MUL FP_DIV INT_ALU LOAD STORE BRANCH` (`.label` = readable name).
+- `StationKind`: `FP_ADD("A") FP_MUL("M") INT("I") LOAD("L") STORE("S") BRANCH("B")` (`.letter`).
+- `Opcodes` (all static): tables `OPCODES` (opcode → OpType, fixed order), `STATION_FOR`,
+  `ACCESS_SIZE`, `INT_RESULT_BITS`, `LATENCY_OPCODES`; helpers `normalizeOpcode(text)` (null if
+  unknown), `makeTag(kind, n)` → `"A2"`, `registerFileOf(reg)` → `'F'`/`'R'`, `wrapInt(value, bits)`.
 
-### `core/config.py`
-`Config` fields: `latencies` (opcode → cycles), `station_sizes` (tag letter → count), `cache_size`,
-`block_size`, `cache_hit_latency`, `cache_miss_penalty`, `memory_size`, `int_registers`,
-`fp_registers`, `memory_preload` (address → byte). Methods: `latency_of(op)`, `size_of(kind)`,
-`memory_cycles(op, hit)`, `num_cache_blocks`, `validate()` (list of error messages).
+### `Instruction` (record, never changes; one per program line)
+`new Instruction(index, opcode, dest, src1, src2, immediate, targetLabel, targetIndex, label, raw)`.
+Getters: `index()`, `opcode()`, `dest()`, `src1()`, `src2()`, `immediate()` (Integer), `targetLabel()`,
+`targetIndex()` (Integer), `label()`, `raw()`; plus `opType()`, `stationKind()`, `accessSize()` (null
+for non-memory), `sources()`, `withTargetIndex(i)` (copy with the branch target filled in).
+Unused fields are `null`. Field use per type: ALU `dest, src1, src2`; ADDI-type `dest, src1, immediate`;
+load `dest, src1=base, immediate=offset`; store `src1=base, src2=value register, immediate=offset`;
+branch `src1, src2 (null for BEQZ/BNEZ), targetLabel, targetIndex`.
 
-### `core/engine.py`
-- `Component(engine)`: override only what you need: `write_result(cycle)`, `execute(cycle)`,
-  `issue(cycle)`, `on_cdb(tag, value)`, `flush(after_issue_no)`, `snapshot()`, `is_idle()`.
-- `Engine(config, program, build)`: `step()`, `run()`, `next()`, `previous()`, `current()`,
-  `reset()`, `new_issue(instruction)` (creates the IssuedInstruction), `broadcast(tag, value)`,
-  `flush(after_issue_no)`, `get(name)`, `add_component(name, c)`, `cycle`, `issued`, `history`.
-- Snapshot (what panels draw): `{"cycle", "issued", "cdb", "finished", "components": {name: snapshot()}}`.
+### `IssuedInstruction` (one per issue; public fields)
+`issueNo`, `instruction`, `iteration`, `tag`, `issueCycle`, `execStart`, `execEnd`, `writeCycle`
+(0 = not yet), `flushed`; methods `isFinished()`, `isOlderThan(other)`, `toMap()`.
+
+### Small shared types
+- `Operand(Number value, String tag)`: what `registers.read` returns; `isReady()` (tag is null),
+  `Operand.ready(5L)`, `Operand.waitingFor("L1")`.
+- `ReadyResult(IssuedInstruction record, String tag, Number value)`: one result waiting for the CDB.
+- `ResultSource` interface: `List<ReadyResult> readyResults(int cycle)`, `void release(String tag, int cycle)`.
+  `ReservationStations` and `LoadStoreBuffers` implement it, so the CDB treats both the same way.
+
+### `Config` (public fields)
+`latencies` (opcode → cycles), `stationSizes` (tag letter → count), `cacheSize`, `blockSize`,
+`cacheHitLatency`, `cacheMissPenalty`, `memorySize`, `intRegisters` (`"R2"` → Long),
+`fpRegisters` (`"F4"` → Double), `memoryPreload` (address → byte 0-255).
+Methods: `latencyOf(op)`, `sizeOf(kind)`, `memoryCycles(op, hit)`, `numCacheBlocks()`,
+`validate()` (list of error messages; empty = valid).
+
+### `Component` and `Engine`
+- `Component(engine)`: override only what you need: `writeResult(cycle)`, `execute(cycle)`,
+  `issue(cycle)`, `onCdb(tag, value)`, `flush(afterIssueNo)`, `snapshot()`, `isIdle()`.
+  Your constructor must call `super(engine)`; then use the protected field `engine`.
+- `Engine(config, program, build)` where `build` is a function `engine -> { ... }` that registers the
+  components: `step()`, `run()`, `next()`, `previous()`, `current()`, `reset()`,
+  `newIssue(instruction)` (creates the IssuedInstruction), `broadcast(tag, value)`,
+  `flush(afterIssueNo)`, `get(name)` (returns the type you assign it to), `addComponent(name, c)`,
+  `isFinished()`, getters `getConfig()`, `getProgram()`, `getCycle()`, `getIssued()`, `getHistory()`,
+  `getCdbLog()`, `getView()`.
+- Snapshot (what the front end will draw): a `Map` with `"cycle"`, `"issued"` (list of `toMap()` rows),
+  `"cdb"` (list of `{tag, value}`), `"finished"`, `"components"` (name → that component's `snapshot()`).
 
 ## Component names and run order
 
-`core/simulator.py` registers components in this order (it is also the order inside each phase):
+`Simulator.build(engine)` registers components in this order (it is also the order inside each phase):
 
-| Name | Class | File | Owner |
+| Name | Class | File (src/core/) | Owner |
 |---|---|---|---|
-| `"registers"` | `RegisterFiles` | core/registers.py | Member 4 |
-| `"memory"` | `Memory` | core/memory.py | Member 3 |
-| `"cache"` | `Cache` | core/cache.py | Member 4 |
-| `"stations"` | `ReservationStations` | core/stations.py | Member 2 |
-| `"load_store"` | `LoadStoreBuffers` | core/load_store.py | Member 3 |
-| `"branch"` | `BranchUnit` | core/branch.py | Member 5 |
-| `"cdb"` | `CDB` | core/cdb.py | Member 2 |
-| `"issue"` | `IssueUnit` | core/issue.py | Member 1 |
+| `"registers"` | `RegisterFiles` | RegisterFiles.java | Member 4 |
+| `"memory"` | `Memory` | Memory.java | Member 3 |
+| `"cache"` | `Cache` | Cache.java | Member 4 |
+| `"stations"` | `ReservationStations` | ReservationStations.java | Member 2 |
+| `"load_store"` | `LoadStoreBuffers` | LoadStoreBuffers.java | Member 3 |
+| `"branch"` | `BranchUnit` | BranchUnit.java | Member 5 |
+| `"cdb"` | `CDB` | CDB.java | Member 2 |
+| `"issue"` | `IssueUnit` | IssueUnit.java | Member 1 |
 
-## Interfaces between parts (implement exactly these names)
+Each of these files already exists as an empty class that compiles; fill in your own.
 
-- **registers** (M4): `read(reg) -> (value, qi)` (qi is a tag string or `None`), `set_qi(reg, tag)`,
-  `write(reg, value)` (R0 ignored), `checkpoint() -> id`, `restore(id)`, `drop_checkpoint(id)`.
-  `on_cdb`: every register whose `qi == tag` takes the value and sets `qi = None` (also inside saved
+## Interfaces between parts (implement exactly these signatures)
+
+- **registers** (M4): `Operand read(String reg)`, `void setQi(String reg, String tag)`,
+  `void write(String reg, Number value)` (R0 ignored), `int checkpoint()`, `void restore(int id)`,
+  `void dropCheckpoint(int id)`.
+  `onCdb`: every register whose `qi` equals the tag takes the value and sets `qi = null` (also inside saved
   checkpoints, so a restore never brings back a tag that already finished).
-- **memory** (M3): `read_bytes(addr, n) -> bytes`, `write_bytes(addr, data)`,
-  `value_to_bytes(value, opcode) -> bytes`, `bytes_to_value(data, opcode)`, `store_value(addr, value, opcode)`
-  (used by the memory window to preload typed values). Out-of-range address → `ValueError` with a clear message.
-- **cache** (M4): `access(addr, size, is_write, data=None) -> (data_or_None, cache_cycles, results)` where
-  `results` is a list like `[(block_number, "hit"), (block_number, "miss")]`. Fills from / writes back to
+- **memory** (M3, done): `byte[] readBytes(int addr, int n)`, `void writeBytes(int addr, byte[] data)`,
+  `byte[] valueToBytes(Number value, String opcode)`, `Number bytesToValue(byte[] data, String opcode)`,
+  `void storeValue(int addr, Number value, String opcode)`, `Number readValue(int addr, String opcode)`.
+  Out-of-range address → `IllegalArgumentException` with a clear message.
+- **cache** (M4): `Cache.Result access(int addr, int size, boolean isWrite, byte[] data)` where `Result`
+  is a record inside `Cache`: `record Result(byte[] data, int cycles, List<BlockAccess> blocks)` and
+  `record BlockAccess(int block, boolean hit)` (`data` is null for writes). Fills from / writes back to
   memory itself. Loads/stores call it **when they start executing**; total time =
-  `config.latency_of(opcode) + cache_cycles`.
-- **stations** (M2): `has_free(kind, cycle) -> bool`,
-  `accept(record, vj, vk, qj, qk, cycle) -> tag`, `ready_results(cycle) -> [(record, tag, value)]`
-  (only those with `exec_end < cycle`), `release(tag, cycle)`.
-- **load_store** (M3): `can_issue(record_instruction, address, cycle) -> bool` (free buffer and no clash),
-  `accept(record, address, v, q, cycle) -> tag` (v/q = store value or its tag; `None` for loads),
-  `ready_results(cycle)`, `release(tag, cycle)`.
-- **branch** (M5): `has_free(cycle)`, `predict(index) -> bool` (True = taken),
-  `accept(record, vj, vk, qj, qk, predicted_taken, checkpoint_id, cycle) -> tag`,
-  `can_execute(record) -> bool` (False while an older branch is unresolved; stations and buffers must
-  check this before starting execution).
-- **cdb** (M2): in `write_result`, collects `ready_results(cycle)` from `stations` and `load_store`,
-  broadcasts the oldest with `engine.broadcast(tag, value)`, sets `record.write_cycle = cycle`, and
-  calls `release(tag, cycle)` on its owner.
-- **issue** (M1): `redirect(index)` (used by branch on a misprediction), `snapshot()` with the queue.
+  `config.latencyOf(opcode) + result.cycles()`.
+- **stations** (M2, `implements ResultSource`): `boolean hasFree(StationKind kind, int cycle)`,
+  `String accept(IssuedInstruction record, Number vj, Number vk, String qj, String qk, int cycle)` → tag,
+  `readyResults(cycle)` (only those with `execEnd < cycle`), `release(tag, cycle)`.
+- **load_store** (M3, `implements ResultSource`): `boolean canIssue(Instruction instruction, int address, int cycle)`
+  (free buffer and no clash), `String accept(IssuedInstruction record, int address, Number v, String q, int cycle)`
+  (v/q = store value or its tag; both null for loads), `readyResults(cycle)`, `release(tag, cycle)`.
+- **branch** (M5): `boolean hasFree(int cycle)`, `boolean predict(int index)` (true = taken),
+  `String accept(IssuedInstruction record, Number vj, Number vk, String qj, String qk, boolean predictedTaken, int checkpointId, int cycle)`,
+  `boolean canExecute(IssuedInstruction record)` (false while an older branch is unresolved; stations
+  and buffers must check this before starting execution).
+- **cdb** (M2): in `writeResult`, collects `readyResults(cycle)` from `"stations"` and `"load_store"`
+  (as `ResultSource`), broadcasts the oldest with `engine.broadcast(tag, value)`, sets
+  `record.writeCycle = cycle`, and calls `release(tag, cycle)` on its owner.
+- **issue** (M1): `void redirect(int index)` (used by branch on a misprediction), `snapshot()` with the queue.
 
 ---
 
 # Work plan per member
 
 Do the steps in order. Each step ends with a test; do not start the next step until it passes.
-Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every panel needs them.
+**UI steps are on hold** until the team starts the React front end; for now, make sure your
+`snapshot()` holds everything the UI step describes, and test it.
 
 ## Member 1: parser, issue stage, status table, integration
 
-1. **Parser basics** (`core/parser.py`): `parse_program(text) -> list[Instruction]`. Split lines, drop
-   comments and blank lines, uppercase, split `LABEL:`, `normalize_opcode`, fill fields per type
-   (table above), `raw` = original line, `index` = position.
-   *Test:* parse `tests/programs/example_loop.txt`: 8 instructions, `L.D` has `dest="F0"`,
-   `src1="R1"`, `immediate=0`, label `"LOOP"`.
-2. **Labels and errors:** resolve `target_label` → `target_index` (rebuild the frozen Instruction with
-   `dataclasses.replace`). Raise `ValueError("Line 5: unknown opcode FOO")`-style errors for unknown
-   opcodes, wrong operand count, bad registers, undefined labels.
+1. **Parser basics** (`Parser.java`): `public static List<Instruction> parseProgram(String text)`. Split
+   lines, drop comments and blank lines, uppercase, split `LABEL:`, `normalizeOpcode`, fill fields per
+   type (table above), `raw` = original line, `index` = position.
+   *Test:* parse `tests/programs/example_loop.txt` (read it with `Files.readString(Path.of(...))`):
+   8 instructions, `L.D` has `dest="F0"`, `src1="R1"`, `immediate=0`, label `"LOOP"`.
+2. **Labels and errors:** resolve `targetLabel` → `targetIndex` (`withTargetIndex`). Throw
+   `IllegalArgumentException("Line 5: unknown opcode FOO")`-style errors for unknown opcodes, wrong
+   operand count, bad registers, undefined labels.
    *Test:* BNE in the example points to index 2; each bad line gives the right message.
-3. **Issue unit, ALU and branches** (`core/issue.py`, `IssueUnit(Component)`): keep `pc`; in `issue()`
-   take `program[pc]`, check a free station (`stations.has_free` / `branch.has_free`), read operands with
-   `registers.read` (value → V, tag → Q), call `engine.new_issue`, `accept(...)`, set the record's `tag`,
-   and `registers.set_qi(dest, tag)` (this renaming removes WAR/WAW). Branches: `predict`, take a
+3. **Issue unit, ALU and branches** (`IssueUnit.java`): keep `pc`; in `issue(cycle)` take `program.get(pc)`,
+   check a free station (`stations.hasFree` / `branch.hasFree`), read operands with `registers.read`
+   (value → V, tag → Q), call `engine.newIssue`, `accept(...)`, set the record's `tag`, and
+   `registers.setQi(dest, tag)` (this renaming removes WAR/WAW). Branches: `predict`, take a
    `registers.checkpoint()`, next `pc` = target or `pc + 1`. Stall (do nothing) if not possible.
    *Test:* with fake stations/registers, issue the brief's example; check tags, Q fields, stalls when full.
-4. **Loads and stores:** base register must be ready (`qi is None`), else stall. Address = offset +
-   base value. Ask `load_store.can_issue`; stall if False. Loads set `qi` of dest; stores pass the value
-   register as V or Q. Add `redirect(index)` and `is_idle()` (`pc >= len(program)`).
-   *Test:* load with unready base stalls; clash stall with a fake `load_store`.
-5. **Panel** (`gui/panels/program_panel.py`): code listing with the next instruction highlighted, the
-   queue, and the instruction status table from `snapshot["issued"]` (columns: iteration, instruction,
-   issue, execute `start…end`, write; flushed rows greyed).
-6. **Integration (Wed):** `core/simulator.py` with `build(engine)` registering all components in the
-   order above; run every program in `tests/programs/` end to end.
+4. **Loads and stores:** base register must be ready (`operand.isReady()`), else stall. Address =
+   offset + base value. Ask `loadStore.canIssue`; stall if false. Loads set `qi` of dest; stores pass
+   the value register as V or Q. Add `redirect(index)` and `isIdle()` (`pc >= program.size()`).
+   *Test:* load with unready base stalls; clash stall with a fake load_store.
+5. **UI (on hold):** code listing with the next instruction highlighted, the queue, and the instruction
+   status table from `snapshot["issued"]` (columns: iteration, instruction, issue, execute
+   `start…end`, write; flushed rows greyed). Now: the issue unit's snapshot has `pc` and the queue.
+6. **Integration (Wed):** `Simulator.build(engine)` registering all components in the order above; run
+   every program in `tests/programs/` end to end (`new Engine(config, program, Simulator::build).run()`).
 
 ## Member 2: reservation stations, execution, CDB
 
-1. **Station table** (`core/stations.py`, `ReservationStations(Component)`): for kinds FP_ADD, FP_MUL,
-   INT create `config.size_of(kind)` entries tagged A1.., M1.., I1.. with fields Busy, Op, Vj, Vk, Qj, Qk,
-   A, remaining, record, plus the cycle each operand arrived and the cycle the entry becomes free.
-   Implement `has_free`, `accept`, `snapshot`.
-   *Test:* fill all A stations, `has_free` turns False; tags are correct.
-2. **Operands from the CDB:** `on_cdb(tag, value)` fills Vj/Vk and clears Qj/Qk where they match;
-   store the arrival cycle.
+1. **Station table** (`ReservationStations.java`): for kinds FP_ADD, FP_MUL, INT create
+   `config.sizeOf(kind)` entries tagged A1.., M1.., I1.. with fields busy, op, vj, vk, qj, qk,
+   a, remaining, record, plus the cycle each operand arrived and the cycle the entry becomes free.
+   Implement `hasFree`, `accept`, `snapshot`.
+   *Test:* fill all A stations, `hasFree` turns false; tags are correct.
+2. **Operands from the CDB:** `onCdb(tag, value)` fills vj/vk and clears qj/qk where they match;
+   store the arrival cycle (`engine.getCycle()`).
    *Test:* station waiting on `L1` gets the value; others ignore it.
 3. **Execution:** in `execute(cycle)` start an entry when both Q are empty, `arrival < cycle`,
-   `record.issue_cycle < cycle`, and `branch.can_execute(record)`; set `exec_start`,
-   `remaining = latency`; count down; at 0 set `exec_end` and compute the value
-   (FP: + - * /, `.S` rounded to 32-bit; integer: `wrap_int`; divide by zero gives `inf`/`nan`, never crashes).
+   `record.issueCycle < cycle`, and `branch.canExecute(record)`; set `execStart`,
+   `remaining = latency`; count down; at 0 set `execEnd` and compute the value
+   (FP: + - * /, `.S` rounded to 32-bit; integer: `wrapInt`; divide by zero gives Infinity/NaN, never crashes).
    *Test:* reproduce Lecture 11-12 Example 1 timings (MUL.D 6…15, write 16) using fake loads.
-4. **CDB** (`core/cdb.py`, `CDB(Component)`): collect `ready_results` from stations and load_store,
-   broadcast the oldest, set `write_cycle`, `release` it; keep this cycle's broadcast and the waiting list
-   for the snapshot. Implement `ready_results`/`release` in stations (freed from `cycle + 1`).
+4. **CDB** (`CDB.java`): collect `readyResults` from stations and load_store, broadcast the oldest, set
+   `writeCycle`, `release` it; keep this cycle's broadcast and the waiting list for the snapshot.
+   Implement `readyResults`/`release` in stations (freed from `cycle + 1`).
    *Test:* two results ready in the same cycle: the older wins, the other writes next cycle.
-5. **Flush:** `flush(after_issue_no)` clears entries whose record is younger.
-   *Test:* entries younger than the given issue_no disappear.
-6. **Panel** (`gui/panels/stations_panel.py`): one table per station kind with
-   Busy/Op/Vj/Vk/Qj/Qk/A/remaining, and a line showing this cycle's CDB broadcast.
+5. **Flush:** `flush(afterIssueNo)` clears entries whose record is younger.
+   *Test:* entries younger than the given issueNo disappear.
+6. **UI (on hold):** one table per station kind with busy/op/vj/vk/qj/qk/a/remaining, and a line showing
+   this cycle's CDB broadcast. Now: make sure the snapshots hold all of these.
 
 ## Member 3: load/store buffers, address clashes, memory
 
-1. **Memory** (`core/memory.py`, `Memory(Component)`): `bytearray(config.memory_size)` loaded from
-   `config.memory_preload`; `read_bytes`, `write_bytes`, range checks.
-   *Test:* write then read 4 bytes; out of range raises `ValueError`.
-2. **Value conversion:** `value_to_bytes` / `bytes_to_value` / `store_value`, big-endian, LW
-   sign-extended, LD 64-bit signed, L.S/L.D IEEE 754.
-   *Test:* 10000 as LW → `00 00 27 10`; -1 as LW → `FF FF FF FF` → -1; 2.5 as L.D round-trips.
-3. **Buffers** (`core/load_store.py`, `LoadStoreBuffers(Component)`): L1.. and S1.. entries (Busy,
-   Address, V, Q for stores, remaining, record); `accept`, `on_cdb` for store values, `snapshot`.
+1. **Memory** (`Memory.java`): done (byte array from `config.memoryPreload`, `readBytes`, `writeBytes`,
+   range checks). *Tests in `MemoryTest`.*
+2. **Value conversion:** done (`valueToBytes` / `bytesToValue` / `storeValue` / `readValue`,
+   big-endian, LW sign-extended, LD 64-bit signed, L.S/L.D IEEE 754). *Tests in `MemoryTest`.*
+3. **Buffers** (`LoadStoreBuffers.java`): L1.. and S1.. entries (busy, address, v, q for stores,
+   remaining, record); `accept`, `onCdb` for store values, `snapshot`.
    *Test:* fill all load buffers; store waiting on `M1` receives the value.
-4. **Address clashes:** `can_issue(instruction, address, cycle)`: free buffer of the right kind AND no
+4. **Address clashes:** `canIssue(instruction, address, cycle)`: free buffer of the right kind AND no
    unfinished older clash (load vs stores; store vs loads and stores), comparing the **byte ranges**
-   each access touches. The issue unit stalls when it returns False.
+   each access touches. The issue unit stalls when it returns false.
    *Test:* Lecture 13 slides 26-34 cases (LD 10(R1), SD 12(R2), ... with R1=10, R2=8, R3=6, R4=4).
-5. **Execution:** start when ready (as in Member 2 step 3, including `branch.can_execute`): call
-   `cache.access` at start, `remaining = latency_of(op) + cache_cycles`; loads keep the read data and
-   convert it with `bytes_to_value`; stores write in `write_result` the cycle after `exec_end` (no CDB),
-   then free. Implement `ready_results` / `release` for loads (freed from `cycle + 1`), and `flush`.
+5. **Execution:** start when ready (as in Member 2 step 3, including `branch.canExecute`): call
+   `cache.access` at start, `remaining = latencyOf(op) + result.cycles()`; loads keep the read data and
+   convert it with `bytesToValue`; stores write in `writeResult` the cycle after `execEnd` (no CDB),
+   then free. Implement `readyResults` / `release` for loads (freed from `cycle + 1`), and `flush`.
    *Test:* with a fake cache returning hit/miss, a miss load takes latency + hit + penalty cycles.
-6. **Panels:** `gui/panels/buffers_panel.py` (load and store buffer tables) and
-   `gui/panels/memory_window.py` (separate window: address, bytes in hex, value; preload a typed value
-   at an address before the run using `store_value`). Document the addressing strategy for the report.
+6. **UI (on hold):** load and store buffer tables, and a memory window (address, bytes in hex, value;
+   preload a typed value at an address before the run using `storeValue`). Document the addressing
+   strategy for the report.
 
-## Member 4: main window (shared), cache, register files
+## Member 4: cache, register files
 
-1. **Shared GUI first** (`gui/panel.py`, `gui/main_window.py`, `main.py`): `Panel(tk.Frame)` with
-   `render(snapshot)`; main window with top bar (Load program, Config, Previous, Next, Run to end, Reset,
-   cycle counter, Tomasulo/regular mode switch) and the fixed panel grid from the plan (all panels
-   visible at once). Buttons call `engine.previous/next/run/reset` and then `render(engine.current())` on
-   every panel. Use empty placeholder panels until members deliver theirs.
-   *Test:* window opens; with a fake engine, Next/Previous change the cycle counter.
-2. **Register files** (`core/registers.py`, `RegisterFiles(Component)`): R0-R31 and F0-F31 with value and
-   Qi, preloaded from `config.int_registers` / `config.fp_registers`; `read`, `set_qi`, `write`
-   (R0 ignored), `on_cdb` (only if Qi still matches the tag).
+1. **UI (on hold):** main window with top bar (Load program, Config, Previous, Next, Run to end,
+   Reset, cycle counter, Tomasulo/regular mode switch) and all panels visible at once, calling
+   `engine.previous/next/run/reset` and drawing `engine.current()`. Skip until the front end starts;
+   go to step 2.
+2. **Register files** (`RegisterFiles.java`): R0-R31 and F0-F31 with value and qi, preloaded from
+   `config.intRegisters` / `config.fpRegisters`; `read`, `setQi`, `write` (R0 ignored), `onCdb`
+   (only if qi still matches the tag).
    *Test:* WAW case: F6 renamed from A1 to A2; broadcasting A1 must not overwrite F6.
-3. **Checkpoints:** `checkpoint()`, `restore(id)`, `drop_checkpoint(id)`; `on_cdb` also clears matching
+3. **Checkpoints:** `checkpoint()`, `restore(id)`, `dropCheckpoint(id)`; `onCdb` also clears matching
    tags inside saved checkpoints.
-   *Test:* checkpoint, set Qi, broadcast an older tag, restore: no finished tag comes back.
-4. **Cache** (`core/cache.py`, `Cache(Component)`): `config.num_cache_blocks` slots (valid, tag = block
-   number, dirty, data bytes, last used cycle); `access()` per block touched: hit → hit latency; miss →
-   hit latency + penalty, fill the block from memory, evict LRU (write back if dirty).
+   *Test:* checkpoint, set qi, broadcast an older tag, restore: no finished tag comes back.
+4. **Cache** (`Cache.java`): `config.numCacheBlocks()` slots (valid, tag = block number, dirty, data
+   bytes, last used cycle); `access()` per block touched: hit → hit latency; miss → hit latency +
+   penalty, fill the block from memory, evict LRU (write back if dirty).
    *Test:* the brief's loop addresses 0, 8, 16, 24 with block size 16 give miss, hit, miss, hit;
    an access at 12 with size 8 touches two blocks.
-5. **Panels:** `gui/panels/registers_panel.py` (two tables: register, value, Qi; editable before the run)
-   and `gui/panels/cache_panel.py` (slots table plus hit/miss counters).
+5. **UI (on hold):** two register tables (register, value, Qi; editable before the run) and the cache
+   slots table plus hit/miss counters. Now: snapshots hold these, including hit/miss counters.
 
-## Member 5: config dialog (shared), branches, regular pipeline
+## Member 5: config, branches, regular pipeline
 
-1. **Shared GUI first** (`gui/config_dialog.py`): form for every `Config` field (latency per opcode,
-   station sizes per kind, cache size, block size, hit latency, miss penalty) with defaults filled in;
-   on OK run `config.validate()` and show the errors instead of closing.
-   *Test:* invalid cache size shows the error; valid input returns a Config.
-2. **Predictor** (`core/branch.py`): 2-bit counter per branch index (states 0-3: strongly not taken,
-   weakly not taken, weakly taken, strongly taken); `predict(index)`, `update(index, taken)`.
+1. **UI (on hold):** config form for every `Config` field with defaults filled in; on OK run
+   `config.validate()` and show the errors instead of closing. Skip for now; `validate()` already exists.
+2. **Predictor** (in `BranchUnit.java`, or a `BranchPredictor.java` you own): 2-bit counter per branch
+   index (states 0-3: strongly not taken, weakly not taken, weakly taken, strongly taken);
+   `predict(index)`, `update(index, taken)`.
    *Test:* from weakly not taken, the outcome sequence T, T, N gives predictions N, T, T.
-3. **Branch unit** (`BranchUnit(Component)`): B stations; `has_free`, `accept`, `on_cdb` for operands;
+3. **Branch unit** (`BranchUnit.java`): B stations; `hasFree`, `accept`, `onCdb` for operands;
    execute like an integer station (compare src1 with src2, or with 0 for BEQZ/BNEZ);
-   `can_execute(record)` = no unresolved branch older than `record`.
+   `canExecute(record)` = no unresolved branch older than `record`.
    *Test:* an instruction issued after an unresolved branch cannot start.
-4. **Resolve and flush:** in `write_result` (the cycle after `exec_end`), compare the outcome with the
-   prediction, `update` the predictor; if wrong: `engine.flush(record.issue_no)`,
-   `registers.restore(checkpoint)`, `issue.redirect(correct_index)`; else `drop_checkpoint`. Free the station.
+4. **Resolve and flush:** in `writeResult` (the cycle after `execEnd`), compare the outcome with the
+   prediction, `update` the predictor; if wrong: `engine.flush(record.issueNo)`,
+   `registers.restore(checkpoint)`, `issue.redirect(correctIndex)`; else `dropCheckpoint`. Free the station.
    *Test:* the brief's loop exit mispredicts once and flushes the wrongly issued instructions.
-5. **Regular pipeline** (`core/pipeline.py`): `simulate_pipeline(program, config) -> table` producing per
+5. **Regular pipeline** (`Pipeline.java`): `simulatePipeline(program, config)` producing per
    instruction the stage in each cycle (IF ID EX/A1../M1.. MEM WB, "Stall"), following Lecture 3.
+   Return plain lists/maps (or a small record) so it can be sent to the front end.
    *Test:* reproduce the Lecture 3 slide 85 table (L.D, MUL.D, ADD.D, S.D, latencies 7 and 4).
-6. **Panels:** `gui/panels/predictor_panel.py` (branch, state, prediction, outcome, flush log) and
-   `gui/panels/pipeline_window.py` (stall table + total cycles Tomasulo vs pipeline).
+6. **UI (on hold):** predictor table (branch, state, prediction, outcome, flush log) and the pipeline
+   stall table + total cycles Tomasulo vs pipeline.

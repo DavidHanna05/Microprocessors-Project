@@ -1,7 +1,13 @@
-__pycache__/
-*.pyc
-.venv/
-venv/
+# Compiled classes (javac -d out)
+out/
+*.class
+
+# IDE folders
 .vscode/
 .idea/
+*.iml
+
+# Front end (later)
+node_modules/
+
 *.zip

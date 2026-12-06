@@ -1,20 +1,25 @@
 # Tomasulo Algorithm Simulator (CSEN 702, Winter 2026)
 
-GUI simulator for the Tomasulo algorithm, written in Python with Tkinter.
+Simulator for the Tomasulo algorithm. The simulation core is written in Java (standard library only).
+The front end (React) is not started yet.
 
-## Run
+## Requirements
+JDK 17 or newer (`javac -version` must work). No libraries to install.
+
+## Build and run the tests
+From the project folder (works in PowerShell and in Git Bash):
 ```
-python main.py
+javac --release 17 -d out src/core/*.java tests/core/*.java tests/testing/*.java
+java -cp out testing.TestRunner
 ```
-Requires Python 3.11+. No packages to install.
+Run only some tests: `java -cp out testing.TestRunner Memory`
 
 ## Folder structure
 | Path | What it holds | Owner |
 |---|---|---|
-| `main.py` | Entry point | Member 4 |
-| `core/` | Simulation logic (no GUI code) | Everyone |
-| `gui/` | Main window, base panel, config dialog | Members 4, 5 |
-| `gui/panels/` | One display panel per member | Everyone |
+| `src/core/` | Simulation logic (package `core`) | Everyone |
+| `tests/core/` | Tests, one `<Part>Test.java` per part | Everyone |
+| `tests/testing/` | Test runner and checks (`Assert`) | Shared |
 | `tests/programs/` | Test programs (.txt) | Everyone |
 | `docs/` | Report and screenshots | Everyone |
 
