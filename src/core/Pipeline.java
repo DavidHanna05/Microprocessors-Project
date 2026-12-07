@@ -3,7 +3,5 @@
 
 package core; // All simulator logic lives in the package "core"
 
-public final class Pipeline { // TODO (Member 5): public static simulatePipeline(List<Instruction> program, Config config)
-    private Pipeline() { // Only static methods: never create a Pipeline object
-    }
+public class Pipeline { // TODO (Member 5): public static ... simulatePipeline(ArrayList<Instruction> program, Config config)
 }

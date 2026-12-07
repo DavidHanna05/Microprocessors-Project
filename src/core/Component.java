@@ -4,12 +4,12 @@
 
 package core; // All simulator logic lives in the package "core"
 
-import java.util.Map; // Map type for snapshots
+import java.util.HashMap; // key -> value table, used for snapshots
 
 public abstract class Component { // abstract: you never create a plain Component, only subclasses
-    protected final Engine engine; // Lets a component reach the config, other components, broadcast() and newIssue()
+    protected Engine engine; // Lets a component reach the config, other components, broadcast() and newIssue()
 
-    protected Component(Engine engine) { // Every subclass calls super(engine) first
+    public Component(Engine engine) { // Every subclass calls super(engine) first
         this.engine = engine;
     }
 
@@ -29,11 +29,11 @@ public abstract class Component { // abstract: you never create a plain Componen
     public void flush(int afterIssueNo) { // Drop everything issued after a mispredicted branch (issueNo > afterIssueNo)
     }
 
-    // Returns this component's state for the front end. Rules: build NEW maps/lists every time (the engine keeps
-    // every cycle's snapshot, so they must never change later) and put only String, Number, Boolean, null,
-    // List and Map inside, so the snapshot can be sent to the front end as JSON.
-    public Map<String, Object> snapshot() {
-        return Map.of(); // Empty by default
+    // Returns this component's state for the front end. Rules: build NEW HashMaps/ArrayLists every time (the engine
+    // keeps every cycle's snapshot, so they must never change later), and put only String, numbers, Boolean, null,
+    // ArrayList and HashMap inside, so the snapshot can be sent to the front end.
+    public HashMap<String, Object> snapshot() {
+        return new HashMap<>(); // Empty by default
     }
 
     public boolean isIdle() { // True when it holds no unfinished work; the run ends when every component is idle

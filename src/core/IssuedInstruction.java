@@ -4,8 +4,7 @@
 
 package core; // All simulator logic lives in the package "core"
 
-import java.util.LinkedHashMap; // Map that keeps the order keys were added
-import java.util.Map; // Map type
+import java.util.HashMap; // key -> value table, used for the snapshot row
 
 public class IssuedInstruction {
     public final int issueNo; // 1, 2, 3, ... counts every issue in the whole run; smaller = older
@@ -33,10 +32,10 @@ public class IssuedInstruction {
         return issueNo < other.issueNo; // Issued earlier means older
     }
 
-    public Map<String, Object> toMap() { // Plain copy for the snapshot (one row of the status table)
-        Map<String, Object> row = new LinkedHashMap<>(); // Keeps the column order
+    public HashMap<String, Object> toMap() { // Plain copy for the snapshot (one row of the status table)
+        HashMap<String, Object> row = new HashMap<>(); // Empty table
         row.put("issueNo", issueNo); // Program order
-        row.put("index", instruction.index()); // Program line (for highlighting in the code listing)
+        row.put("index", instruction.getIndex()); // Program line (for highlighting in the code listing)
         row.put("instruction", instruction.toString()); // Text of the line
         row.put("iteration", iteration); // Iteration column
         row.put("tag", tag); // Station/buffer

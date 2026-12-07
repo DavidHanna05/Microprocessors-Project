@@ -24,10 +24,9 @@ reservation station and buffer, both register files, the cache, and the CDB.
 Needs a JDK 17 or newer (`javac -version`). From the project folder, in PowerShell or Git Bash:
 ```
 javac --release 17 -d out src/core/*.java tests/core/*.java tests/testing/*.java
-java -cp out testing.TestRunner              # all tests
-java -cp out testing.TestRunner Memory       # only test classes whose name contains "Memory"
+java -cp out testing.TestRunner
 ```
-`out/` holds the compiled classes (git-ignored). Delete it if you rename or delete a test class.
+`out/` holds the compiled classes (git-ignored). A failed check prints `FAIL  MemoryTest.java:48: expected ...`.
 
 ## Rules for writing code (for humans and for Claude)
 
@@ -40,18 +39,28 @@ java -cp out testing.TestRunner Memory       # only test classes whose name cont
 4. **The front end never computes anything.** It only copies values from the snapshot into tables.
    So everything a table needs must be in your component's `snapshot()`.
 5. **Every component extends `Component`** (`src/core/Component.java`) and only talks to other parts
-   through `engine` (`RegisterFiles regs = engine.get("registers");`, `engine.broadcast(...)`, ...).
-6. **Write a test for every step** in `tests/core/<YourPart>Test.java` (package `core`). How tests work:
-   - Every public method whose name starts with `test` is a test; a new object is made for each one,
-     so fields set in the constructor/field initializers act as `setUp`.
-   - Use the checks in `tests/testing/Assert.java`: `import static testing.Assert.*;` then
-     `assertEquals`, `assertTrue`, `assertFalse`, `assertNull`, `assertClose`, `assertArrayEquals`,
-     `assertThrows`, `bytes(0x40, 0x04, ...)`. `assertEquals(5, x)` works whether x is an int or a long.
+   through `engine` (`RegisterFiles regs = (RegisterFiles) engine.get("registers");`, `engine.broadcast(...)`, ...).
+6. **Plain Java only**, so everyone can explain every line: classes, constructors, getters, interfaces,
+   abstract classes, inheritance, enums, `ArrayList`, `HashMap` (`put`, `get`, `containsKey`,
+   `getOrDefault`, `keySet`, `values`), arrays, `if`/`switch`/`for`/`while`, try/catch, bit shifts.
+   **Do not use:** records, lambdas (`->`), method references (`::`), streams, `var`, `Optional`,
+   `Map.of`/`List.of`, `static { }` blocks, generic methods (`<T> T ...`), reflection, extra libraries.
+   (`LinkedHashMap` = a `HashMap` that remembers insertion order; only the Engine uses it.)
+7. **Write a test for every step** in `tests/core/<YourPart>Test.java` (package `core`). How tests work
+   (copy `MemoryTest.java`):
+   - The class `extends TestCase` (from `tests/testing/`), which gives it the checks `assertEquals`,
+     `assertTrue`, `assertFalse`, `assertNull`, `assertNotEquals`, `assertClose`, `assertArrayEquals`,
+     `fail`, and `bytes(0x40, 0x04, ...)`. `assertEquals(5, x)` works whether x is an int or a long.
+   - Each test is a method `void testSomething()`. A `public static void runAll()` calls each one on a
+     fresh object: `new MemoryTest().testLw10000();`. Fields act as setUp (made fresh for every test).
+   - Add **two lines** for your class in `tests/testing/TestRunner.java` (the example is in there).
+   - Expected exceptions: `try { call(); fail("should throw"); } catch (IllegalArgumentException e) { ... }`.
    - To test alone, make an `Engine` with your component plus small **fake components** for the parts
      you depend on (a fake is a tiny class that `extends Component`, or extends the real class and
-     overrides a method). See `SharedCodeTest.Recorder` and `MemoryTest.makeMemory` for examples:
-     `new Engine(new Config(), List.of(), e -> { e.addComponent("registers", new FakeRegisters(e)); })`.
-7. **Git:** never push to `main`. Work on your branch (`feature/parser`, `feature/rs`,
+     overrides a method). See `SharedCodeTest.Recorder` and `MemoryTest.makeMemory`:
+     `Engine engine = new Engine(new Config(), new ArrayList<Instruction>());`
+     `engine.addComponent("registers", new FakeRegisters(engine));`
+8. **Git:** never push to `main`. Work on your branch (`feature/parser`, `feature/rs`,
    `feature/memory`, `feature/cache-regs`, `feature/branch`), open a pull request, and have someone
    from another part review it.
 
@@ -69,10 +78,10 @@ src/core/                      Simulation logic (package core), no UI
   LoadStoreBuffers.java, Memory.java            Member 3   (Memory done, steps 1-2)
   Cache.java, RegisterFiles.java                Member 4
   BranchUnit.java, Pipeline.java                Member 5
-  Simulator.java               Member 1 (at integration): build(engine) that registers all components
+  Simulator.java               Member 1 (at integration): createEngine(config, program) that registers all components
 tests/
   core/<Part>Test.java         tests, one file per part (package core)
-  testing/                     TestRunner + Assert (shared)
+  testing/                     TestRunner + TestCase (shared)
   programs/*.txt               test programs
 docs/                          report and screenshots
 (front end)                    React, later; folder to be decided
@@ -88,10 +97,12 @@ docs/                          report and screenshots
 - **Cycle fields of `IssuedInstruction` are `int`, 0 = "not yet"** (cycles start at 1), so there are no nulls:
   `record.execEnd > 0 && record.execEnd < cycle`.
 - **Errors:** bad input → `throw new IllegalArgumentException("clear message")` (Python's `ValueError`).
-- **Snapshots** (`snapshot()` returns `Map<String, Object>`): build **new** maps/lists every call (the
-  engine keeps every cycle's snapshot, they must never change later), and put only `String`, `Number`,
-  `Boolean`, `null`, `List` and `Map` inside, so the snapshot can be sent to the React front end as JSON.
-  Use `LinkedHashMap` so keys keep their order.
+- **Lists and maps:** use `ArrayList` and `HashMap` as the declared types (`ArrayList<String> x = new ArrayList<>();`).
+- **"Not set" values without null:** in `Instruction`, `immediate` is 0 if none, `targetIndex` is -1 until
+  resolved, `getAccessSize()` is 0 for non-memory instructions. Unused register fields are `null`.
+- **Snapshots** (`snapshot()` returns `HashMap<String, Object>`): build **new** maps/lists every call (the
+  engine keeps every cycle's snapshot, they must never change later), and put only `String`, numbers,
+  `Boolean`, `null`, `ArrayList` and `HashMap` inside, so the snapshot can be sent to the front end.
 - **Names:** classes `PascalCase`, methods and fields `camelCase`. Component names in the engine stay
   the strings below (`"load_store"`, ...).
 
@@ -121,7 +132,7 @@ docs/                          report and screenshots
 - All instructions, integer included, enter Tomasulo (brief overrides the lecture). Integer ALU ops
   use I stations; DIV shares the M stations; branches use B stations.
 - Registers R0-R31 and F0-F31 (separate files). R0 is always 0; writes to R0 are ignored.
-- Integer values are `long`s kept in range with `Opcodes.wrapInt(value, Opcodes.INT_RESULT_BITS.get(op))`
+- Integer values are `long`s kept in range with `Opcodes.wrapInt(value, Opcodes.intResultBits(op))`
   (64 bits for loads; Java `long` arithmetic already wraps at 64 bits). FP values are `double`s;
   `.S` results are rounded to 32-bit float with `(double) (float) x`.
 
@@ -132,8 +143,8 @@ comments (`;` or `//`) ignored.
 
 **Memory and cache:**
 - Memory is a byte array (one byte per address), **big-endian**: the most significant byte is at the
-  lowest address. Floats use IEEE 754 (`ByteBuffer.putFloat` 4 bytes, `putDouble` 8 bytes; a
-  `ByteBuffer` is big-endian by default). LW/SW/L.S/S.S access 4 bytes, LD/SD/L.D/S.D access 8 bytes.
+  lowest address. Floats use IEEE 754 (`Float.floatToIntBits` 4 bytes, `Double.doubleToLongBits` 8 bytes,
+  then cut into bytes with shifts, see `Memory.java`). LW/SW/L.S/S.S access 4 bytes, LD/SD/L.D/S.D access 8 bytes.
   LW sign-extends to 64 bits. Java bytes are signed: show them as 0-255 with `b & 0xFF`.
 - Effective address = offset + base register.
 - Cache: fully associative, starts empty, LRU replacement, write-back with write-allocate.
@@ -162,16 +173,18 @@ slide 85. It is a separate simulator (`Pipeline.java`) and does not use Tomasulo
 ### `Opcodes`, `OpType`, `StationKind`
 - `OpType`: `FP_ADD FP_MUL FP_DIV INT_ALU LOAD STORE BRANCH` (`.label` = readable name).
 - `StationKind`: `FP_ADD("A") FP_MUL("M") INT("I") LOAD("L") STORE("S") BRANCH("B")` (`.letter`).
-- `Opcodes` (all static): tables `OPCODES` (opcode → OpType, fixed order), `STATION_FOR`,
-  `ACCESS_SIZE`, `INT_RESULT_BITS`, `LATENCY_OPCODES`; helpers `normalizeOpcode(text)` (null if
-  unknown), `makeTag(kind, n)` → `"A2"`, `registerFileOf(reg)` → `'F'`/`'R'`, `wrapInt(value, bits)`.
+- `Opcodes` (all static): `ALL_OPCODES` (String array, fixed order), `opTypeOf(op)` (null if unknown),
+  `stationFor(opType)`, `accessSize(op)` (0 if not a load/store), `intResultBits(op)` (32 or 64),
+  `normalizeOpcode(text)` (null if unknown), `makeTag(kind, n)` → `"A2"`,
+  `registerFileOf(reg)` → `'F'`/`'R'`, `wrapInt(value, bits)`.
 
-### `Instruction` (record, never changes; one per program line)
-`new Instruction(index, opcode, dest, src1, src2, immediate, targetLabel, targetIndex, label, raw)`.
-Getters: `index()`, `opcode()`, `dest()`, `src1()`, `src2()`, `immediate()` (Integer), `targetLabel()`,
-`targetIndex()` (Integer), `label()`, `raw()`; plus `opType()`, `stationKind()`, `accessSize()` (null
-for non-memory), `sources()`, `withTargetIndex(i)` (copy with the branch target filled in).
-Unused fields are `null`. Field use per type: ALU `dest, src1, src2`; ADDI-type `dest, src1, immediate`;
+### `Instruction` (never changes; one per program line)
+`new Instruction(index, opcode, dest, src1, src2, immediate, targetLabel, targetIndex, label, raw)`
+(`immediate` 0 if none, `targetIndex` -1 if none). Getters: `getIndex()`, `getOpcode()`, `getDest()`,
+`getSrc1()`, `getSrc2()`, `getImmediate()`, `getTargetLabel()`, `getTargetIndex()`, `getLabel()`,
+`getRaw()`; plus `getOpType()`, `getStationKind()`, `getAccessSize()` (0 for non-memory),
+`getSources()`, `withTargetIndex(i)` (copy with the branch target filled in).
+Unused register/label fields are `null`. Field use per type: ALU `dest, src1, src2`; ADDI-type `dest, src1, immediate`;
 load `dest, src1=base, immediate=offset`; store `src1=base, src2=value register, immediate=offset`;
 branch `src1, src2 (null for BEQZ/BNEZ), targetLabel, targetIndex`.
 
@@ -180,10 +193,11 @@ branch `src1, src2 (null for BEQZ/BNEZ), targetLabel, targetIndex`.
 (0 = not yet), `flushed`; methods `isFinished()`, `isOlderThan(other)`, `toMap()`.
 
 ### Small shared types
-- `Operand(Number value, String tag)`: what `registers.read` returns; `isReady()` (tag is null),
-  `Operand.ready(5L)`, `Operand.waitingFor("L1")`.
-- `ReadyResult(IssuedInstruction record, String tag, Number value)`: one result waiting for the CDB.
-- `ResultSource` interface: `List<ReadyResult> readyResults(int cycle)`, `void release(String tag, int cycle)`.
+- `Operand`: what `registers.read` returns. `new Operand(5L, null)` = ready, `new Operand(null, "L1")` =
+  waiting; `getValue()`, `getTag()`, `isReady()` (tag is null).
+- `ReadyResult`: one result waiting for the CDB. `new ReadyResult(record, tag, value)`; `getRecord()`,
+  `getTag()`, `getValue()`.
+- `ResultSource` interface: `ArrayList<ReadyResult> readyResults(int cycle)`, `void release(String tag, int cycle)`.
   `ReservationStations` and `LoadStoreBuffers` implement it, so the CDB treats both the same way.
 
 ### `Config` (public fields)
@@ -197,18 +211,18 @@ Methods: `latencyOf(op)`, `sizeOf(kind)`, `memoryCycles(op, hit)`, `numCacheBloc
 - `Component(engine)`: override only what you need: `writeResult(cycle)`, `execute(cycle)`,
   `issue(cycle)`, `onCdb(tag, value)`, `flush(afterIssueNo)`, `snapshot()`, `isIdle()`.
   Your constructor must call `super(engine)`; then use the protected field `engine`.
-- `Engine(config, program, build)` where `build` is a function `engine -> { ... }` that registers the
-  components: `step()`, `run()`, `next()`, `previous()`, `current()`, `reset()`,
-  `newIssue(instruction)` (creates the IssuedInstruction), `broadcast(tag, value)`,
-  `flush(afterIssueNo)`, `get(name)` (returns the type you assign it to), `addComponent(name, c)`,
-  `isFinished()`, getters `getConfig()`, `getProgram()`, `getCycle()`, `getIssued()`, `getHistory()`,
-  `getCdbLog()`, `getView()`.
-- Snapshot (what the front end will draw): a `Map` with `"cycle"`, `"issued"` (list of `toMap()` rows),
+- `new Engine(config, program)`, then `addComponent(name, c)` for each component (in run order).
+  Methods: `step()`, `run()`, `next()`, `previous()`, `current()`, `newIssue(instruction)` (creates the
+  IssuedInstruction), `broadcast(tag, value)`, `flush(afterIssueNo)`, `get(name)` (returns a `Component`:
+  cast it, `(RegisterFiles) engine.get("registers")`), `isFinished()`, getters `getConfig()`,
+  `getProgram()`, `getCycle()`, `getIssued()`, `getHistory()`, `getCdbLog()`, `getView()`.
+  To start over (Reset button), make a new Engine.
+- Snapshot (what the front end will draw): a `HashMap` with `"cycle"`, `"issued"` (list of `toMap()` rows),
   `"cdb"` (list of `{tag, value}`), `"finished"`, `"components"` (name → that component's `snapshot()`).
 
 ## Component names and run order
 
-`Simulator.build(engine)` registers components in this order (it is also the order inside each phase):
+`Simulator.createEngine(config, program)` registers components in this order (it is also the order inside each phase):
 
 | Name | Class | File (src/core/) | Owner |
 |---|---|---|---|
@@ -234,11 +248,12 @@ Each of these files already exists as an empty class that compiles; fill in your
   `byte[] valueToBytes(Number value, String opcode)`, `Number bytesToValue(byte[] data, String opcode)`,
   `void storeValue(int addr, Number value, String opcode)`, `Number readValue(int addr, String opcode)`.
   Out-of-range address → `IllegalArgumentException` with a clear message.
-- **cache** (M4): `Cache.Result access(int addr, int size, boolean isWrite, byte[] data)` where `Result`
-  is a record inside `Cache`: `record Result(byte[] data, int cycles, List<BlockAccess> blocks)` and
-  `record BlockAccess(int block, boolean hit)` (`data` is null for writes). Fills from / writes back to
-  memory itself. Loads/stores call it **when they start executing**; total time =
-  `config.latencyOf(opcode) + result.cycles()`.
+- **cache** (M4): `CacheResult access(int addr, int size, boolean isWrite, byte[] data)` where
+  `CacheResult` is a small class (M4 writes it in `CacheResult.java`) with public fields
+  `byte[] data` (bytes read; null for writes), `int cycles` (cache time), and two lists of the same length
+  `ArrayList<Integer> blocks` / `ArrayList<Boolean> hits` (block number touched, hit or miss). Fills
+  from / writes back to memory itself. Loads/stores call it **when they start executing**; total time =
+  `config.latencyOf(opcode) + result.cycles`.
 - **stations** (M2, `implements ResultSource`): `boolean hasFree(StationKind kind, int cycle)`,
   `String accept(IssuedInstruction record, Number vj, Number vk, String qj, String qk, int cycle)` → tag,
   `readyResults(cycle)` (only those with `execEnd < cycle`), `release(tag, cycle)`.
@@ -264,10 +279,10 @@ Do the steps in order. Each step ends with a test; do not start the next step un
 
 ## Member 1: parser, issue stage, status table, integration
 
-1. **Parser basics** (`Parser.java`): `public static List<Instruction> parseProgram(String text)`. Split
+1. **Parser basics** (`Parser.java`): `public static ArrayList<Instruction> parseProgram(String text)`. Split
    lines, drop comments and blank lines, uppercase, split `LABEL:`, `normalizeOpcode`, fill fields per
    type (table above), `raw` = original line, `index` = position.
-   *Test:* parse `tests/programs/example_loop.txt` (read it with `Files.readString(Path.of(...))`):
+   *Test:* parse `tests/programs/example_loop.txt` (read it with `new String(Files.readAllBytes(Paths.get(...)))`):
    8 instructions, `L.D` has `dest="F0"`, `src1="R1"`, `immediate=0`, label `"LOOP"`.
 2. **Labels and errors:** resolve `targetLabel` → `targetIndex` (`withTargetIndex`). Throw
    `IllegalArgumentException("Line 5: unknown opcode FOO")`-style errors for unknown opcodes, wrong
@@ -286,8 +301,8 @@ Do the steps in order. Each step ends with a test; do not start the next step un
 5. **UI (on hold):** code listing with the next instruction highlighted, the queue, and the instruction
    status table from `snapshot["issued"]` (columns: iteration, instruction, issue, execute
    `start…end`, write; flushed rows greyed). Now: the issue unit's snapshot has `pc` and the queue.
-6. **Integration (Wed):** `Simulator.build(engine)` registering all components in the order above; run
-   every program in `tests/programs/` end to end (`new Engine(config, program, Simulator::build).run()`).
+6. **Integration (Wed):** `Simulator.createEngine(config, program)`: `new Engine(...)` + `addComponent` for each component in the order above; run
+   every program in `tests/programs/` end to end (`Simulator.createEngine(config, program).run()`).
 
 ## Member 2: reservation stations, execution, CDB
 
@@ -327,7 +342,7 @@ Do the steps in order. Each step ends with a test; do not start the next step un
    each access touches. The issue unit stalls when it returns false.
    *Test:* Lecture 13 slides 26-34 cases (LD 10(R1), SD 12(R2), ... with R1=10, R2=8, R3=6, R4=4).
 5. **Execution:** start when ready (as in Member 2 step 3, including `branch.canExecute`): call
-   `cache.access` at start, `remaining = latencyOf(op) + result.cycles()`; loads keep the read data and
+   `cache.access` at start, `remaining = latencyOf(op) + result.cycles`; loads keep the read data and
    convert it with `bytesToValue`; stores write in `writeResult` the cycle after `execEnd` (no CDB),
    then free. Implement `readyResults` / `release` for loads (freed from `cycle + 1`), and `flush`.
    *Test:* with a fake cache returning hit/miss, a miss load takes latency + hit + penalty cycles.
@@ -339,7 +354,7 @@ Do the steps in order. Each step ends with a test; do not start the next step un
 
 1. **UI (on hold):** main window with top bar (Load program, Config, Previous, Next, Run to end,
    Reset, cycle counter, Tomasulo/regular mode switch) and all panels visible at once, calling
-   `engine.previous/next/run/reset` and drawing `engine.current()`. Skip until the front end starts;
+   `engine.previous/next/run` (Reset = make a new engine) and drawing `engine.current()`. Skip until the front end starts;
    go to step 2.
 2. **Register files** (`RegisterFiles.java`): R0-R31 and F0-F31 with value and qi, preloaded from
    `config.intRegisters` / `config.fpRegisters`; `read`, `setQi`, `write` (R0 ignored), `onCdb`

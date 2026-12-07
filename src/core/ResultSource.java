@@ -4,10 +4,10 @@
 
 package core; // All simulator logic lives in the package "core"
 
-import java.util.List; // List type
+import java.util.ArrayList; // List type
 
 public interface ResultSource {
-    List<ReadyResult> readyResults(int cycle); // Results with execEnd < cycle that have not been written yet
+    ArrayList<ReadyResult> readyResults(int cycle); // Results with execEnd < cycle that have not been written yet
 
     void release(String tag, int cycle); // Frees the entry after its result was broadcast (free again from cycle + 1)
 }
