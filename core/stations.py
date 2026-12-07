@@ -111,7 +111,30 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
             if station.remaining == 0:  # Last cycle: start S, latency L ends in S+L-1
                 station.record.exec_end = cycle  # "Execution complete" column of the status table
                 station.result = self._compute(station)  # Kept in the station until the CDB takes it
-        # remaining == 0 before this cycle: finished, still busy, waiting for the CDB (step 4)
+        # remaining == 0 before this cycle: finished, still busy, waiting for the CDB
+
+    def ready_results(self, cycle):  # Asked by the CDB: finished results that may be written this cycle
+        ready = []  # List of (record, tag, value)
+        for kind in MY_KINDS:  # Look at every station
+            for station in self.stations[kind]:  # e.g. A1, A2, A3
+                if station.busy and station.remaining == 0 and station.record.exec_end < cycle:  # Ended earlier
+                    ready.append((station.record, station.tag, station.result))  # A candidate for the CDB
+        return ready  # The CDB picks the oldest; the others stay busy and are offered again next cycle
+
+    def release(self, tag, cycle):  # Called by the CDB after it broadcast this station's result
+        for kind in MY_KINDS:  # Find the station with this tag
+            for station in self.stations[kind]:  # e.g. A1, A2, A3
+                if station.tag == tag:  # Found it
+                    station.clear()  # Empty: its result is now in the registers and waiting stations
+                    station.free_from = cycle + 1  # Freed in the write cycle, usable from the next one
+                    return  # Tags are unique, so stop looking
+
+    def is_idle(self):  # The run ends only when no station holds an instruction
+        for kind in MY_KINDS:  # Look at every station
+            for station in self.stations[kind]:  # e.g. A1, A2, A3
+                if station.busy:  # Still waiting, executing or waiting for the CDB
+                    return False  # Work left
+        return True  # All stations empty
 
     def _can_start(self, station, cycle):  # True if the instruction may begin executing this cycle
         if station.qj is not None or station.qk is not None:  # Still waiting for an operand on the CDB
@@ -132,7 +155,7 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
             result = value + immediate  # e.g. ADDI R1, R1, #8: R1 + 8
         else:  # SUBI or DSUBI: subtract immediate
             result = value - immediate  # e.g. SUBI R1, R1, #8: R1 - 8
-        return wrap_int(result, INT_RESULT_BITS[op])  # ADDI/SUBI wrap at 32 bits, DADDI/DSUBI at 64
+        return wrap_int(result, INT_RESULT_BITS[op])  # ADDI/SUBI use 32 bits, DADDI/DSUBI use 64
 
     def _compute_fp(self, op, x, y):  # FP unit: the opcode name says which operation
         if op.startswith("ADD"):  # ADD.D (ADD.S works the same; single precision is not required)

@@ -66,11 +66,13 @@ def normalize_opcode(text):  # Turns "l.d" into "L.D"; returns None if unknown
     return op if op in OPCODES else None  # None tells the parser the opcode is invalid
 
 
+# Python ints never overflow, but a register has a fixed number of bits: a result that is too big
+# wraps around like an odometer (999 -> 000), and the upper half of the range means negative numbers.
 def wrap_int(value, bits):  # Keeps an integer result inside a signed register of `bits` bits
-    value &= (1 << bits) - 1  # Drop bits beyond the width (overflow wraps around)
-    if value >= 1 << (bits - 1):  # Top bit set means the number is negative
-        value -= 1 << bits  # Convert to the negative value (two's complement)
-    return value  # e.g. wrap_int(2**31, 32) -> -2147483648
+    value &= (1 << bits) - 1  # Roll over: keep only the lowest `bits` bits (0 .. 2^bits - 1)
+    if value >= 1 << (bits - 1):  # Upper half (top bit is 1) = a negative number
+        value -= 1 << bits  # Shift it down into the negatives (two's complement), e.g. 4 bits: 15 -> -1
+    return value  # e.g. wrap_int(2**31 - 1 + 1, 32) -> -2147483648; small values come back unchanged
 
 
 def make_tag(kind, number):  # make_tag(StationKind.FP_ADD, 2) -> "A2"
