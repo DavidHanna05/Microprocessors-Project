@@ -353,5 +353,61 @@ class TestStationsStep5(unittest.TestCase):  # Step 5: flush after a mispredicte
         self.assertTrue(self.rs.is_idle())
 
 
+class TestStationsPanel(unittest.TestCase):  # Step 6: the panel only copies the snapshot into tables
+    def setUp(self):
+        import tkinter as tk  # Imported here: core/ must never import Tkinter, only this GUI test does
+        from gui.panels.stations_panel import StationsPanel, preview_snapshot
+        try:
+            self.root = tk.Tk()
+        except tk.TclError:  # No screen (e.g. a server): skip instead of failing
+            self.skipTest("no display available")
+        self.root.withdraw()  # Do not show a window during the tests
+        self.panel = StationsPanel(self.root)
+        self.snapshot = preview_snapshot()
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def lines(self, letter):  # The rows of one table, each as {column key: cell text}
+        table = self.panel.tables[letter]
+        rows = []
+        for item in table.get_children():
+            rows.append({"tag": table.set(item, "tag"), "busy": table.set(item, "busy"),
+                         "qj": table.set(item, "qj"), "vk": table.set(item, "vk")})
+        return rows
+
+    def test_one_line_per_station(self):
+        self.panel.render(self.snapshot)
+        self.assertEqual(len(self.lines("A")), 3)
+        self.assertEqual(len(self.lines("M")), 2)
+        self.assertEqual(len(self.lines("I")), 3)
+
+    def test_cells_copied_from_snapshot(self):
+        self.panel.render(self.snapshot)
+        m2 = self.lines("M")[1]
+        self.assertEqual(m2, {"tag": "M2", "busy": "Yes", "qj": "M1", "vk": "8.0"})
+        a2 = self.lines("A")[1]
+        self.assertEqual((a2["busy"], a2["qj"]), ("No", ""))  # Free station: None shown as empty
+
+    def test_render_again_replaces_rows(self):
+        self.panel.render(self.snapshot)
+        self.panel.render(self.snapshot)  # Next cycle: rows must not pile up
+        self.assertEqual(len(self.lines("A")), 3)
+
+    def test_table_titles(self):
+        titles = []
+        for letter in ["A", "M", "I"]:
+            titles.append(self.root.nametowidget(self.panel.tables[letter].winfo_parent()).cget("text"))
+        self.assertEqual(titles, ["FP Add/Sub (A)", "FP Mul/Div (M)", "Integer (I)"])
+
+    def test_cdb_line(self):
+        self.panel.render(self.snapshot)
+        self.assertEqual(self.panel.cdb_label.cget("text"),
+                         "CDB: L2 = 2.0   (#2 L.D F2, 45(R3) (iteration 1))   waiting: I1")
+        self.snapshot["components"]["cdb"] = {"sent": None, "waiting": []}
+        self.panel.render(self.snapshot)
+        self.assertEqual(self.panel.cdb_label.cget("text"), "CDB: idle")
+
+
 if __name__ == "__main__":
     unittest.main()

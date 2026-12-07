@@ -1,2 +1,144 @@
 # Main window: top bar (Load, Config, Prev/Next/Run/Reset, cycle counter, mode) and the panel grid.
-# Owner: Member 4 (Phase 0)
+# Owner: Member 4 (Phase 0), written by Member 2 with Member 4's permission
+
+import tkinter as tk  # Python's built-in GUI library
+from tkinter import filedialog, messagebox  # File picker and pop-up messages
+
+from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
+from gui.panels.stations_panel import StationsPanel  # Member 2
+
+# The fixed panel grid: (row, column, title, owner). All panels are visible at once.
+SLOTS = [(0, 0, "Program & instruction status", "Member 1"),
+         (0, 1, "Reservation stations & CDB", "Member 2"),
+         (1, 0, "Load / store buffers", "Member 3"),
+         (1, 1, "Register files", "Member 4"),
+         (2, 0, "Cache", "Member 4"),
+         (2, 1, "Branch predictor", "Member 5")]
+
+
+class MainWindow(tk.Tk):  # The one window of the simulator
+    def __init__(self):
+        super().__init__()  # Creates the Tk window
+        apply_theme(self)  # Pink colours, before any widget is created
+        self.title("Tomasulo Simulator")  # Window title bar
+        self.geometry("1500x900")  # Big enough for every panel
+        self.engine = None  # Set by set_engine; None until a program is loaded
+        self.on_load = None  # Function(text) -> Engine, given by main.py once the parser exists
+        self.mode = tk.StringVar(value="tomasulo")  # Which simulator is shown (clarification 6)
+        self._make_top_bar()  # Buttons, cycle counter, mode switch
+        self.panels = self._make_grid()  # Every panel, in its fixed slot
+
+    # ---------- building the window ----------
+
+    def _make_top_bar(self):  # The row of buttons at the top
+        bar = tk.Frame(self, bg=BACKGROUND, pady=6)  # Same colour as the window
+        bar.pack(fill="x", padx=8)  # Across the whole width
+        self._button(bar, "Load program", self.load_program)  # Each button calls one method
+        self._button(bar, "Config", self.open_config)
+        self._button(bar, "◀ Previous", self.previous)
+        self._button(bar, "Next ▶", self.next)
+        self._button(bar, "Run to end ⏭", self.run_to_end)
+        self._button(bar, "Reset ⟲", self.reset)
+        self.cycle_label = tk.Label(bar, text="No program loaded", bg=BACKGROUND, fg=ACCENT,
+                                    font=("Segoe UI", 14, "bold"))  # The cycle counter
+        self.cycle_label.pack(side="left", padx=20)
+        self._mode_switch(bar)  # Tomasulo / regular pipeline, on the right
+
+    def _button(self, bar, text, command):  # One pink button in the top bar
+        button = tk.Button(bar, text=text, command=command, font=TITLE_FONT, relief="flat",
+                           padx=10, pady=4, cursor="hand2")  # Flat modern look, hand cursor
+        button.pack(side="left", padx=3)  # Buttons from left to right
+
+    def _mode_switch(self, bar):  # Two radio buttons; changing mode resets the run
+        for text, value in [("Regular pipeline", "pipeline"), ("Tomasulo", "tomasulo")]:  # Right to left
+            radio = tk.Radiobutton(bar, text=text, value=value, variable=self.mode, command=self.change_mode,
+                                   bg=BACKGROUND, fg=TEXT, selectcolor="white", font=TITLE_FONT)
+            radio.pack(side="right", padx=4)  # Packed from the right edge
+
+    def _make_grid(self):  # Places one panel per slot; returns the list of panels to render
+        grid = tk.Frame(self, bg=BACKGROUND)  # Holds all panels
+        grid.pack(fill="both", expand=True, padx=8, pady=(0, 8))  # Takes the rest of the window
+        for column in range(2):  # Both columns share the extra width equally
+            grid.columnconfigure(column, weight=1)
+        panels = []  # Every panel, so refresh() can call render on all of them
+        for row, column, title, owner in SLOTS:
+            box = tk.LabelFrame(grid, text=title, fg=ACCENT, padx=4, pady=4)  # Pink title above the slot
+            box.grid(row=row, column=column, sticky="nsew", padx=4, pady=4)  # Fill the cell
+            panel = self._make_panel(box, owner)  # The real panel, or a placeholder
+            panel.pack(fill="both", expand=True)
+            panels.append(panel)
+        return panels
+
+    def _make_panel(self, box, owner):  # Real panels as members deliver them
+        if owner == "Member 2":
+            return StationsPanel(box)  # Reservation stations and the CDB line
+        return PlaceholderPanel(box, "Coming soon (" + owner + ")")  # Not delivered yet
+
+    # ---------- what the buttons do ----------
+
+    def set_engine(self, engine):  # Shows a new run (after Load program, or from a demo script)
+        self.engine = engine
+        self.refresh()  # Draw cycle 0
+
+    def refresh(self):  # Redraws the counter and every panel from the engine's current snapshot
+        snapshot = self.engine.current()  # The cycle the user is looking at
+        text = "Cycle " + str(snapshot["cycle"])  # e.g. "Cycle 16"
+        if snapshot["finished"]:  # Every component is idle
+            text = text + "  (finished)"
+        self.cycle_label.config(text=text)
+        for panel in self.panels:  # Every panel draws its own part of the snapshot
+            panel.render(snapshot)
+
+    def _has_engine(self):  # Buttons do nothing (with a message) until a program is loaded
+        if self.engine is None:
+            messagebox.showinfo("No program", "Load a program first.")
+            return False
+        return True
+
+    def previous(self):  # Shows the previous saved cycle (nothing is recomputed)
+        if self._has_engine():
+            self.engine.previous()
+            self.refresh()
+
+    def next(self):  # Shows the next cycle, simulating it if it is new
+        if self._has_engine():
+            self.engine.next()
+            self.refresh()
+
+    def run_to_end(self):  # Simulates until every component is idle
+        if self._has_engine():
+            try:
+                self.engine.run()
+            except RuntimeError as error:  # Engine's safety stop (program never finishes)
+                messagebox.showerror("Run stopped", str(error))
+            self.refresh()
+
+    def reset(self):  # Back to cycle 0 with a fresh state
+        if self._has_engine():
+            self.engine.reset()
+            self.refresh()
+
+    def load_program(self):  # Asks for a .txt file and builds a new engine from it
+        if self.on_load is None:  # main.py sets this when Member 1's parser and simulator exist
+            messagebox.showinfo("Not ready yet", "Loading programs needs the parser and simulator (Member 1).")
+            return
+        path = filedialog.askopenfilename(filetypes=[("MIPS program", "*.txt"), ("All files", "*.*")])
+        if path == "":  # The user pressed Cancel
+            return
+        with open(path, encoding="utf-8") as file:  # Read the whole program text
+            text = file.read()
+        try:
+            self.set_engine(self.on_load(text))  # Parse + build; shows cycle 0
+        except ValueError as error:  # Parser errors, e.g. "Line 5: unknown opcode FOO"
+            messagebox.showerror("Program error", str(error))
+
+    def open_config(self):  # The config dialog belongs to Member 5
+        messagebox.showinfo("Not ready yet", "The configuration dialog comes from Member 5.")
+
+    def change_mode(self):  # Clarification 6: switching mode resets the run; only one simulator runs
+        if self.mode.get() == "pipeline":  # Regular pipeline is Member 5's core/pipeline.py
+            messagebox.showinfo("Not ready yet", "Regular pipeline mode comes from Member 5.")
+            self.mode.set("tomasulo")  # Stay in Tomasulo mode for now
+            return
+        if self.engine is not None:
+            self.reset()  # Fresh run in the chosen mode

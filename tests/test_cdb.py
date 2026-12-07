@@ -81,9 +81,11 @@ def make_engine(plan, config=None):  # Engine with a planned instruction sequenc
     return engine
 
 
-def ins(opcode, dest=None, src1=None, src2=None, immediate=None):  # A program line for the plan
-    return Instruction(index=0, opcode=opcode, dest=dest, src1=src1, src2=src2, immediate=immediate,
-                       raw=opcode + " " + str(dest))
+def ins(opcode, dest=None, src1=None, src2=None, immediate=None, index=0, raw=None):  # A program line
+    if raw is None:  # Tests do not care about the text; the demo passes the real line
+        raw = opcode + " " + str(dest)
+    return Instruction(index=index, opcode=opcode, dest=dest, src1=src1, src2=src2, immediate=immediate,
+                       raw=raw)  # index = line number: the engine counts iterations per line
 
 
 class TestCDBStep4(unittest.TestCase):
