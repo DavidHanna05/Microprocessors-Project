@@ -136,6 +136,14 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
                     return False  # Work left
         return True  # All stations empty
 
+    def flush(self, after_issue_no):  # Misprediction: drop every instruction issued after the branch
+        cycle = self.engine.cycle  # flush gets no cycle argument, so read the current one from the engine
+        for kind in MY_KINDS:  # Look at every station
+            for station in self.stations[kind]:  # e.g. A1, A2, A3
+                if station.busy and station.record.issue_no > after_issue_no:  # Younger than the branch = wrong path
+                    station.clear()  # Forget it: it never executed (no speculation), so nothing to undo
+                    station.free_from = cycle + 1  # Same rule as release: usable from the next cycle
+
     def _can_start(self, station, cycle):  # True if the instruction may begin executing this cycle
         if station.qj is not None or station.qk is not None:  # Still waiting for an operand on the CDB
             return False  # RAW hazard: wait for the producer's broadcast

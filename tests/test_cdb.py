@@ -145,6 +145,22 @@ class TestCDBStep4(unittest.TestCase):
         self.assertFalse(stations.has_free(StationKind.FP_ADD, 4))  # Same cycle as the write: not yet
         self.assertTrue(stations.has_free(StationKind.FP_ADD, 5))  # Next cycle: free
 
+    def test_engine_flush_reaches_stations(self):
+        # issue_no 1 ADD.D, 2 stands for the branch (any instruction will do here), 3 MUL.D waiting for A1
+        engine = make_engine({1: ("rs", ins("ADD.D", "F2", "F4", "F6"), 1.0, 2.0, None, None),
+                              2: ("rs", ins("ADDI", "R1", "R1", immediate=8), 0, None, None, None),
+                              3: ("rs", ins("MUL.D", "F0", "F2", "F4"), None, 2.0, "A1", None)})
+        for _ in range(3):  # End of cycle 3: everything issued
+            engine.step()
+        engine.flush(2)  # What Member 5 does on a misprediction of issue_no 2
+        engine.run()
+        add, branch, mul = engine.get("issue").records
+        self.assertTrue(mul.flushed)  # Engine marks it in the status table
+        self.assertIsNone(mul.exec_start)  # Never executed
+        self.assertIsNone(mul.write_cycle)  # Never on the CDB
+        self.assertEqual(add.write_cycle, 4)  # Older instructions finish normally
+        self.assertTrue(engine.get("stations").is_idle())  # Run ended with every station empty
+
     def test_lecture_11_12_example_1_full(self):
         # L.D F6,34(R2) / L.D F2,45(R3) / MUL.D F0,F2,F4 / SUB.D F8,F6,F2 / DIV.D F10,F0,F6 / ADD.D F6,F8,F2
         # Loads are fake (L1 ends in 3, L2 in 4); register values are given by hand as the issue unit would.

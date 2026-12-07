@@ -298,5 +298,60 @@ class TestStationsStep3(unittest.TestCase):  # Step 3: execution timing and resu
         self.assertTrue(math.isnan(self.rs._compute_fp("DIV.D", 0.0, 0.0)))  # NaN is never == NaN
 
 
+class TestStationsStep5(unittest.TestCase):  # Step 5: flush after a mispredicted branch
+    def setUp(self):
+        # issue_no 1 ADD.D (A1), 2 the branch (not in my stations), 3 MUL.D (M1), 4 SUB.D (A2), 5 ADDI (I1)
+        self.rs = make_stations(station_sizes={"A": 2, "M": 1, "I": 1, "L": 1, "S": 1, "B": 1})  # Exactly enough
+        self.rs.engine.cycle = 6
+        self.add = make_record(1, "ADD.D", "F2", "F4", "F6")
+        self.mul = make_record(3, "MUL.D", "F0", "F2", "F4")
+        self.sub = make_record(4, "SUB.D", "F8", "F6", "F2")
+        self.addi = make_record(5, "ADDI", "R1", "R1", immediate=8)
+        self.rs.accept(self.add, 1.0, 2.0, None, None, 1)
+        self.rs.accept(self.mul, None, 2.0, "A1", None, 3)
+        self.rs.accept(self.sub, 1.0, None, None, "A1", 4)
+        self.rs.accept(self.addi, 0, None, None, None, 5)
+
+    def busy_tags(self):  # Tags of all busy stations, e.g. ["A1", "M1"]
+        tags = []
+        for kind in [StationKind.FP_ADD, StationKind.FP_MUL, StationKind.INT]:
+            for station in self.rs.stations[kind]:
+                if station.busy:
+                    tags.append(station.tag)
+        return tags
+
+    def test_younger_than_branch_disappear(self):
+        self.rs.flush(2)  # The branch was issue_no 2
+        self.assertEqual(self.busy_tags(), ["A1"])  # Only ADD.D (issue_no 1, older) stays
+
+    def test_older_entries_untouched(self):
+        self.rs.flush(2)
+        a1 = self.rs.stations[StationKind.FP_ADD][0]
+        self.assertIs(a1.record, self.add)  # Same instruction, same values
+        self.assertEqual((a1.vj, a1.vk), (1.0, 2.0))
+
+    def test_flush_boundary(self):
+        self.rs.flush(4)  # Branch at 4: issue_no 4 itself is NOT younger, only 5 goes
+        self.assertEqual(self.busy_tags(), ["A1", "A2", "M1"])
+
+    def test_flushed_station_free_next_cycle(self):
+        self.rs.flush(2)  # In cycle 6
+        self.assertFalse(self.rs.has_free(StationKind.FP_MUL, 6))  # M1 emptied, but not in the same cycle
+        self.assertTrue(self.rs.has_free(StationKind.FP_MUL, 7))
+
+    def test_flushed_entries_are_not_ready_or_running(self):
+        self.rs.flush(2)
+        self.rs.engine.cycle = 7
+        self.rs.on_cdb("A1", 3.0)  # The broadcast the flushed MUL.D and SUB.D were waiting for
+        self.rs.execute(8)
+        self.assertIsNone(self.mul.exec_start)  # Flushed instructions never start
+        self.assertIsNone(self.sub.exec_start)
+        self.assertEqual(self.rs.ready_results(20), [])  # Nothing from them reaches the CDB
+
+    def test_flush_everything_makes_idle(self):
+        self.rs.flush(0)  # Every issue_no is > 0
+        self.assertTrue(self.rs.is_idle())
+
+
 if __name__ == "__main__":
     unittest.main()
