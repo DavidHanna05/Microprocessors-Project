@@ -7,9 +7,10 @@ from core.instruction import Instruction, IssuedInstruction, StationKind  # To b
 from core.stations import ReservationStations  # The class under test
 
 
-class FakeEngine:  # Step 1 only needs engine.config, so the real Engine is not needed
+class FakeEngine:  # The stations only need engine.config and engine.cycle, so the real Engine is not needed
     def __init__(self, config):
         self.config = config
+        self.cycle = 0  # Tests set this to the cycle they want, like the real engine's clock
 
 
 def make_stations(**config_values):  # ReservationStations built from a Config with some values changed
@@ -101,6 +102,55 @@ class TestStationsStep1(unittest.TestCase):  # Step 1: station table, has_free, 
         for row in rs.snapshot()["A"]:
             for value in row.values():  # The GUI must never receive simulator objects
                 self.assertIsInstance(value, (str, int, float, bool, type(None)))
+
+
+class TestStationsStep2(unittest.TestCase):  # Step 2: operands arrive from the CDB
+    def setUp(self):  # Runs before each test: a fresh set of stations at cycle 3
+        self.rs = make_stations()
+        self.rs.engine.cycle = 3
+
+    def station(self, kind, number):  # Shortcut: station A1 is station(FP_ADD, 0)
+        return self.rs.stations[kind][number]
+
+    def test_waiting_station_gets_value(self):
+        self.rs.accept(make_record(1, "MUL.D", "F0", "F2", "F4", cycle=3), None, 2.5, "L1", None, 3)
+        self.rs.engine.cycle = 5  # L1 broadcasts in cycle 5
+        self.rs.on_cdb("L1", 4.0)
+        m1 = self.station(StationKind.FP_MUL, 0)
+        self.assertEqual(m1.vj, 4.0)  # Value taken from the CDB
+        self.assertIsNone(m1.qj)  # No longer waiting
+        self.assertEqual(m1.vj_arrival, 5)  # Arrived in cycle 5: may execute from cycle 6
+        self.assertEqual(m1.vk, 2.5)  # The other operand is untouched
+        self.assertEqual(m1.vk_arrival, 3)
+
+    def test_other_tags_are_ignored(self):
+        self.rs.accept(make_record(1, "ADD.D", "F0", "F2", "F4"), None, None, "L1", "L2", 3)
+        self.rs.on_cdb("M1", 9.0)  # Nobody waits for M1
+        a1 = self.station(StationKind.FP_ADD, 0)
+        self.assertEqual((a1.qj, a1.qk), ("L1", "L2"))  # Still waiting for both
+        self.assertEqual((a1.vj, a1.vk), (None, None))  # No value taken
+        self.rs.on_cdb("L2", 7.0)  # Now only the second operand arrives
+        self.assertEqual((a1.qj, a1.vk, a1.qk), ("L1", 7.0, None))
+
+    def test_both_operands_wait_for_same_tag(self):
+        self.rs.accept(make_record(1, "MUL.D", "F0", "F2", "F2"), None, None, "L1", "L1", 3)  # F2 * F2
+        self.rs.on_cdb("L1", 3.0)
+        m1 = self.station(StationKind.FP_MUL, 0)
+        self.assertEqual((m1.vj, m1.vk, m1.qj, m1.qk), (3.0, 3.0, None, None))  # Both filled at once
+
+    def test_many_stations_get_the_same_broadcast(self):
+        self.rs.accept(make_record(1, "ADD.D", "F6", "F2", "F8"), None, 1.0, "L1", None, 3)
+        self.rs.accept(make_record(2, "SUB.D", "F8", "F4", "F2"), 5.0, None, None, "L1", 3)
+        self.rs.on_cdb("L1", 2.0)  # One broadcast reaches every waiting station
+        self.assertEqual(self.station(StationKind.FP_ADD, 0).vj, 2.0)  # A1 took it as vj
+        self.assertEqual(self.station(StationKind.FP_ADD, 1).vk, 2.0)  # A2 took it as vk
+
+    def test_ready_operand_is_not_overwritten(self):
+        self.rs.accept(make_record(1, "ADD.D", "F6", "F2", "F8"), 1.0, None, None, "M1", 3)
+        self.rs.on_cdb("M2", 99.0)  # Some other result
+        a1 = self.station(StationKind.FP_ADD, 0)
+        self.assertEqual(a1.vj, 1.0)  # vj was already known and must not change
+        self.assertEqual(a1.vj_arrival, 3)
 
 
 if __name__ == "__main__":

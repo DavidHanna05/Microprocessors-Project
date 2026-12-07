@@ -74,6 +74,23 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
             return cycle  # So it is known from the issue cycle
         return None  # Still being computed: on_cdb fills in the real arrival cycle when it is broadcast
 
+    def on_cdb(self, tag, value):  # Another unit broadcast its result: stations waiting for that tag take it
+        cycle = self.engine.cycle  # on_cdb gets no cycle argument, so read the current one from the engine
+        for kind in MY_KINDS:  # Look at every station of every kind
+            for station in self.stations[kind]:  # e.g. A1, A2, A3
+                if station.busy:  # A free station waits for nothing
+                    self._take_operands(station, tag, value, cycle)  # Check its two operands
+
+    def _take_operands(self, station, tag, value, cycle):  # Fills vj and/or vk if they wait for this tag
+        if station.qj == tag:  # vj was waiting for the unit that just broadcast
+            station.vj = value  # The value comes straight from the CDB, not from the register file
+            station.qj = None  # Nothing left to wait for on this operand
+            station.vj_arrival = cycle  # Broadcast in cycle t: execution may start in t+1 at the earliest
+        if station.qk == tag:  # Not "elif": both operands can wait for the same tag (MUL.D F0, F2, F2)
+            station.vk = value  # Same for the second operand
+            station.qk = None  # Second operand is ready now
+            station.vk_arrival = cycle  # Usable from the next cycle, like vj
+
     def snapshot(self):  # Plain values for the stations panel: {"A": [row, ...], "M": [...], "I": [...]}
         tables = {}  # Tag letter -> list of rows
         for kind in MY_KINDS:  # One table per station kind
