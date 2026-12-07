@@ -1,8 +1,10 @@
 # Reservation stations (FP add/sub, FP mul/div, integer) and their execution latencies.
 # Owner: Member 2
 
+import math  # math.inf and math.nan: results of dividing by zero
+
 from core.engine import Component  # Base class: gives us self.engine and the phase methods
-from core.instruction import StationKind, make_tag  # Station kinds (A/M/I) and tag names like "A1"
+from core.instruction import INT_RESULT_BITS, StationKind, make_tag, wrap_int  # Kinds, tags, integer width
 
 # The station kinds this file owns (loads/stores belong to Member 3, branches to Member 5)
 MY_KINDS = [StationKind.FP_ADD, StationKind.FP_MUL, StationKind.INT]
@@ -27,6 +29,7 @@ class Station:  # One reservation station entry, one row of the table in the lec
         self.record = None  # The IssuedInstruction (issue_no, cycles) held by this station 3ashan el older t write first
         self.vj_arrival = None  # Cycle vj became known: execution may start only in a LATER cycle
         self.vk_arrival = None  # Same for vk dol saved 3ashan lama both yewsalo abda2 execution
+        self.result = None  # Value computed when execution ends; kept until the CDB broadcasts it
 
 
 class ReservationStations(Component):  # All FP add, FP mul/div and integer stations
@@ -90,6 +93,64 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
             station.vk = value  # Same for the second operand
             station.qk = None  # Second operand is ready now
             station.vk_arrival = cycle  # Usable from the next cycle, like vj
+
+    def execute(self, cycle):  # Phase 2 of every cycle: start ready stations and count down running ones
+        for kind in MY_KINDS:  # Every functional unit works in parallel, so check every station
+            for station in self.stations[kind]:  # e.g. A1, A2, A3
+                if station.busy:  # A free station has nothing to execute
+                    self._execute_station(station, cycle)  # Start, continue or skip this one
+
+    def _execute_station(self, station, cycle):  # One cycle of work for one station
+        if station.remaining is None:  # Not started yet
+            if not self._can_start(station, cycle):  # Operands missing, too early, or behind a branch
+                return  # Try again next cycle
+            station.remaining = self.engine.config.latency_of(station.op)  # e.g. 10 for MUL.D
+            station.record.exec_start = cycle  # First execute cycle, shown in the status table
+        if station.remaining > 0:  # Executing (also true in the start cycle itself)
+            station.remaining -= 1  # This cycle is one cycle of execution
+            if station.remaining == 0:  # Last cycle: start S, latency L ends in S+L-1
+                station.record.exec_end = cycle  # "Execution complete" column of the status table
+                station.result = self._compute(station)  # Kept in the station until the CDB takes it
+        # remaining == 0 before this cycle: finished, still busy, waiting for the CDB (step 4)
+
+    def _can_start(self, station, cycle):  # True if the instruction may begin executing this cycle
+        if station.qj is not None or station.qk is not None:  # Still waiting for an operand on the CDB
+            return False  # RAW hazard: wait for the producer's broadcast
+        if station.vj_arrival >= cycle or station.vk_arrival >= cycle:  # Operand arrived THIS cycle
+            return False  # Broadcast in t is usable from t+1 (write result runs before execute)
+        if station.record.issue_cycle >= cycle:  # Issued this cycle
+            return False  # Issued in N, executes in N+1 at the earliest
+        return self.engine.get("branch").can_execute(station.record)  # No speculation: wait for older branches hat return true law ana mesh ba3d an unresolved branch
+
+    def _compute(self, station):  # The value this instruction produces
+        if station.op in INT_RESULT_BITS:  # ADDI, SUBI, DADDI, DSUBI
+            return self._compute_int(station.op, station.vj, station.a)  # Register value and immediate
+        return self._compute_fp(station.op, station.vj, station.vk)  # ADD.D, SUB.D, MUL.D, DIV.D
+
+    def _compute_int(self, op, value, immediate):  # Integer ALU: register +/- immediate
+        if op == "ADDI" or op == "DADDI":  # Add immediate
+            result = value + immediate  # e.g. ADDI R1, R1, #8: R1 + 8
+        else:  # SUBI or DSUBI: subtract immediate
+            result = value - immediate  # e.g. SUBI R1, R1, #8: R1 - 8
+        return wrap_int(result, INT_RESULT_BITS[op])  # ADDI/SUBI wrap at 32 bits, DADDI/DSUBI at 64
+
+    def _compute_fp(self, op, x, y):  # FP unit: the opcode name says which operation
+        if op.startswith("ADD"):  # ADD.D (ADD.S works the same; single precision is not required)
+            return x + y  # Vj + Vk
+        if op.startswith("SUB"):  # SUB.D
+            return x - y  # Vj - Vk (order matters: SUB.D F8, F6, F2 is F6 - F2)
+        if op.startswith("MUL"):  # MUL.D
+            return x * y  # Vj * Vk
+        return self._divide(x, y)  # DIV.D
+
+    def _divide(self, x, y):  # Division that never crashes (Python raises an error on / 0)
+        if y != 0:  # Normal case
+            return x / y  # Vj / Vk
+        if x == 0 or math.isnan(x):  # 0 / 0 has no answer: IEEE 754 says NaN
+            return math.nan
+        if x > 0:  # Positive / 0 = +infinity (IEEE 754)
+            return math.inf
+        return -math.inf  # Negative / 0 = -infinity
 
     def snapshot(self):  # Plain values for the stations panel: {"A": [row, ...], "M": [...], "I": [...]}
         tables = {}  # Tag letter -> list of rows

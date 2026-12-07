@@ -1,5 +1,6 @@
 # Tests for core/stations.py (Member 2). Run: python -m unittest discover -s tests -t .
 
+import math  # math.inf / math.isnan for the divide-by-zero test
 import unittest  # Python's built-in test framework
 
 from core.config import Config  # Real config, so default sizes match the program
@@ -7,10 +8,24 @@ from core.instruction import Instruction, IssuedInstruction, StationKind  # To b
 from core.stations import ReservationStations  # The class under test
 
 
-class FakeEngine:  # The stations only need engine.config and engine.cycle, so the real Engine is not needed
+class FakeBranch:  # Stands in for Member 5's BranchUnit: only can_execute is needed
+    def __init__(self):
+        self.allowed = True  # Tests set False to pretend an older branch is unresolved
+
+    def can_execute(self, record):
+        return self.allowed
+
+
+class FakeEngine:  # The stations only need config, cycle and get("branch"), so the real Engine is not needed
     def __init__(self, config):
         self.config = config
         self.cycle = 0  # Tests set this to the cycle they want, like the real engine's clock
+        self.branch = FakeBranch()
+
+    def get(self, name):  # Like Engine.get: the stations only ever ask for "branch"
+        if name == "branch":
+            return self.branch
+        raise KeyError(name)
 
 
 def make_stations(**config_values):  # ReservationStations built from a Config with some values changed
@@ -151,6 +166,136 @@ class TestStationsStep2(unittest.TestCase):  # Step 2: operands arrive from the 
         a1 = self.station(StationKind.FP_ADD, 0)
         self.assertEqual(a1.vj, 1.0)  # vj was already known and must not change
         self.assertEqual(a1.vj_arrival, 3)
+
+
+class TestStationsStep3(unittest.TestCase):  # Step 3: execution timing and results
+    def setUp(self):
+        self.rs = make_stations()
+
+    def run_cycle(self, cycle):  # Only the execute phase: nothing else runs in these small tests
+        self.rs.engine.cycle = cycle
+        self.rs.execute(cycle)
+
+    def test_lecture_11_12_example_1(self):
+        # L.D F6,34(R2) / L.D F2,45(R3) / MUL.D F0,F2,F4 / SUB.D F8,F6,F2 / DIV.D F10,F0,F6 / ADD.D F6,F8,F2
+        # Latencies: ADD/SUB 2, MUL 10, DIV 40. The two loads are fake: L1 writes in 4, L2 in 5.
+        # The station results (A1 in 8, M1 in 16) are broadcast by hand here; the real CDB is step 4.
+        mul = make_record(3, "MUL.D", "F0", "F2", "F4", cycle=3)
+        sub = make_record(4, "SUB.D", "F8", "F6", "F2", cycle=4)
+        div = make_record(5, "DIV.D", "F10", "F0", "F6", cycle=5)
+        add = make_record(6, "ADD.D", "F6", "F8", "F2", cycle=6)
+        for cycle in range(1, 58):
+            self.rs.engine.cycle = cycle
+            # Phase 1: write result (fake broadcasts at the cycles the lecture shows)
+            if cycle == 4:
+                self.rs.on_cdb("L1", 8.0)  # F6 = 8.0
+            if cycle == 5:
+                self.rs.on_cdb("L2", 2.0)  # F2 = 2.0
+            if cycle == 8:
+                self.rs.on_cdb("A1", self.rs.stations[StationKind.FP_ADD][0].result)  # SUB.D result
+            if cycle == 16:
+                self.rs.on_cdb("M1", self.rs.stations[StationKind.FP_MUL][0].result)  # MUL.D result
+            # Phase 2: execute
+            self.rs.execute(cycle)
+            # Phase 3: issue (operand values as the register file would give them)
+            if cycle == 3:
+                self.assertEqual(self.rs.accept(mul, None, 3.0, "L2", None, 3), "M1")  # F2 from L2, F4 = 3.0
+            if cycle == 4:
+                self.assertEqual(self.rs.accept(sub, 8.0, None, None, "L2", 4), "A1")  # F6 got L1's value this cycle
+            if cycle == 5:
+                self.assertEqual(self.rs.accept(div, None, 8.0, "M1", None, 5), "M2")  # F0 from M1, F6 = 8.0
+            if cycle == 6:
+                self.assertEqual(self.rs.accept(add, None, 2.0, "A1", None, 6), "A2")  # F8 from A1, F2 = 2.0
+        self.assertEqual((mul.exec_start, mul.exec_end), (6, 15))  # Lecture: MUL.D 6..15, writes 16
+        self.assertEqual((sub.exec_start, sub.exec_end), (6, 7))  # SUB.D 6..7, writes 8
+        self.assertEqual((div.exec_start, div.exec_end), (17, 56))  # DIV.D 17..56, writes 57
+        self.assertEqual((add.exec_start, add.exec_end), (9, 10))  # ADD.D 9..10, writes 11
+        self.assertEqual(self.rs.stations[StationKind.FP_MUL][0].result, 6.0)  # F0 = 2.0 * 3.0
+        self.assertEqual(self.rs.stations[StationKind.FP_ADD][0].result, 6.0)  # F8 = 8.0 - 2.0
+        self.assertEqual(self.rs.stations[StationKind.FP_MUL][1].result, 0.75)  # F10 = 6.0 / 8.0
+        self.assertEqual(self.rs.stations[StationKind.FP_ADD][1].result, 8.0)  # F6 = 6.0 + 2.0
+
+    def test_not_in_issue_cycle(self):
+        record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
+        self.rs.accept(record, 1.0, 2.0, None, None, 1)  # Both values ready at issue
+        self.run_cycle(1)  # (In the engine, execute runs before issue; here we check the rule itself)
+        self.assertIsNone(record.exec_start)  # Issued in 1: cannot start in 1
+        self.run_cycle(2)
+        self.assertEqual(record.exec_start, 2)  # Starts in 2
+
+    def test_not_in_arrival_cycle(self):
+        record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
+        self.rs.accept(record, None, 2.0, "L1", None, 1)
+        self.rs.engine.cycle = 4
+        self.rs.on_cdb("L1", 1.0)  # Arrives in cycle 4
+        self.run_cycle(4)
+        self.assertIsNone(record.exec_start)  # Same cycle as the broadcast: too early
+        self.run_cycle(5)
+        self.assertEqual(record.exec_start, 5)  # Next cycle: starts
+
+    def test_waits_for_missing_operand(self):
+        record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
+        self.rs.accept(record, None, 2.0, "L1", None, 1)
+        for cycle in range(2, 10):
+            self.run_cycle(cycle)
+        self.assertIsNone(record.exec_start)  # L1 never broadcast: never starts
+
+    def test_waits_for_older_branch(self):
+        record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
+        self.rs.accept(record, 1.0, 2.0, None, None, 1)
+        self.rs.engine.branch.allowed = False  # An older branch is not resolved yet
+        self.run_cycle(2)
+        self.run_cycle(3)
+        self.assertIsNone(record.exec_start)  # No speculation: must wait
+        self.rs.engine.branch.allowed = True  # Branch resolved
+        self.run_cycle(4)
+        self.assertEqual(record.exec_start, 4)
+
+    def test_latency_one_starts_and_ends_same_cycle(self):
+        record = make_record(1, "ADDI", "R1", "R1", immediate=8, cycle=1)
+        self.rs.accept(record, 16, None, None, None, 1)
+        self.run_cycle(2)
+        self.assertEqual((record.exec_start, record.exec_end), (2, 2))  # Latency 1: S+1-1 = S
+        self.assertEqual(self.rs.stations[StationKind.INT][0].result, 24)  # 16 + 8
+
+    def test_latency_comes_from_config(self):
+        latencies = dict(Config().latencies)
+        latencies["ADD.D"] = 5
+        rs = make_stations(latencies=latencies)
+        record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
+        rs.accept(record, 1.0, 2.0, None, None, 1)
+        for cycle in range(2, 10):
+            rs.engine.cycle = cycle
+            rs.execute(cycle)
+        self.assertEqual((record.exec_start, record.exec_end), (2, 6))  # 2 + 5 - 1 = 6
+
+    def test_finished_station_stays_busy_and_stops(self):
+        record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
+        self.rs.accept(record, 1.0, 2.0, None, None, 1)
+        for cycle in range(2, 8):  # Ends in 3; nobody broadcasts it in this test
+            self.run_cycle(cycle)
+        a1 = self.rs.stations[StationKind.FP_ADD][0]
+        self.assertTrue(a1.busy)  # Waiting for the CDB: result must not be lost
+        self.assertEqual(a1.remaining, 0)
+        self.assertEqual(record.exec_end, 3)  # Not changed by the later cycles
+        self.assertEqual(a1.result, 3.0)
+
+    def test_integer_results_wrap(self):
+        self.assertEqual(self.rs._compute_int("ADDI", 2**31 - 1, 1), -2**31)  # 32-bit overflow wraps
+        self.assertEqual(self.rs._compute_int("DADDI", 2**31 - 1, 1), 2**31)  # 64-bit: no wrap here
+        self.assertEqual(self.rs._compute_int("SUBI", 8, 8), 0)
+        self.assertEqual(self.rs._compute_int("DSUBI", 0, 1), -1)
+
+    def test_fp_results(self):
+        self.assertEqual(self.rs._compute_fp("ADD.D", 1.5, 2.0), 3.5)
+        self.assertEqual(self.rs._compute_fp("SUB.D", 1.5, 2.0), -0.5)
+        self.assertEqual(self.rs._compute_fp("MUL.D", 1.5, 2.0), 3.0)
+        self.assertEqual(self.rs._compute_fp("DIV.D", 3.0, 2.0), 1.5)
+
+    def test_divide_by_zero_never_crashes(self):
+        self.assertEqual(self.rs._compute_fp("DIV.D", 1.0, 0.0), math.inf)
+        self.assertEqual(self.rs._compute_fp("DIV.D", -1.0, 0.0), -math.inf)
+        self.assertTrue(math.isnan(self.rs._compute_fp("DIV.D", 0.0, 0.0)))  # NaN is never == NaN
 
 
 if __name__ == "__main__":
