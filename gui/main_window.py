@@ -8,6 +8,8 @@ from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, ap
 from gui.panels.cache_panel import CachePanel  # Member 4
 from gui.panels.registers_panel import RegistersPanel  # Member 4
 from gui.panels.stations_panel import StationsPanel  # Member 2
+from gui.panels.buffers_panel import BuffersPanel  # Member 3
+from gui.panels.memory_window import MemoryWindow  # Member 3 (separate window, opened with the Memory button)
 
 # The fixed panel grid: (row, column, title, owner). All panels are visible at once.
 SLOTS = [(0, 0, "Program & instruction status", "Member 1"),
@@ -27,6 +29,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.engine = None  # Set by set_engine; None until a program is loaded
         self.on_load = None  # Function(text) -> Engine, given by main.py once the parser exists
         self.mode = tk.StringVar(value="tomasulo")  # Which simulator is shown (clarification 6)
+        self.memory_window = None  # Member 3's memory window, created by the Memory button
         self._make_top_bar()  # Buttons, cycle counter, mode switch
         self.panels = self._make_grid()  # Every panel, in its fixed slot
 
@@ -41,6 +44,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self._button(bar, "Next ▶", self.next)
         self._button(bar, "Run to end ⏭", self.run_to_end)
         self._button(bar, "Reset ⟲", self.reset)
+        self._button(bar, "Memory", self.open_memory)  # Member 3: bytes and values of memory, preload
         self.cycle_label = tk.Label(bar, text="No program loaded", bg=BACKGROUND, fg=ACCENT,
                                     font=("Segoe UI", 14, "bold"))  # The cycle counter
         self.cycle_label.pack(side="left", padx=20)
@@ -80,12 +84,16 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             return panel
         if title == "Cache":  # Cache slots and hit/miss counters
             return CachePanel(box)
+        if owner == "Member 3":
+            return BuffersPanel(box)  # Load and store buffers
         return PlaceholderPanel(box, "Coming soon (" + owner + ")")  # Not delivered yet
 
     # ---------- what the buttons do ----------
 
     def set_engine(self, engine):  # Shows a new run (after Load program, or from a demo script)
         self.engine = engine
+        if self._memory_window_open():  # The memory window must show (and preload into) the new run
+            self.memory_window.engine = engine
         self.refresh()  # Draw cycle 0
 
     def refresh(self):  # Redraws the counter and every panel from the engine's current snapshot
@@ -96,6 +104,20 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.cycle_label.config(text=text)
         for panel in self.panels:  # Every panel draws its own part of the snapshot
             panel.render(snapshot)
+        if self._memory_window_open():  # The separate memory window follows the same cycle
+            self.memory_window.render(snapshot)
+
+    def _memory_window_open(self):  # True if the Memory window exists and was not closed by the user
+        return self.memory_window is not None and self.memory_window.winfo_exists()
+
+    def open_memory(self):  # Memory button: opens Member 3's memory window (or brings it to the front)
+        if not self._has_engine():  # Memory belongs to a run, so a program must be loaded
+            return
+        if self._memory_window_open():
+            self.memory_window.lift()  # Already open: just bring it in front
+        else:
+            self.memory_window = MemoryWindow(self, self.engine, self.refresh)  # After a preload: redraw all
+        self.refresh()  # Fill it with the current cycle
 
     def _has_engine(self):  # Buttons do nothing (with a message) until a program is loaded
         if self.engine is None:
