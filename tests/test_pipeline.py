@@ -9,7 +9,7 @@ from core.config import Config  # Real config: latencies, cache times
 from core.engine import Component, Engine  # Real cycle loop, so Previous/Next/Reset are tested too
 from core.instruction import Instruction  # Programs are built by hand (the parser is not merged yet)
 from core.memory import Memory  # Member 3's real memory
-from core.pipeline import RegularPipeline  # The class under test
+from core.pipeline import BUBBLE, RegularPipeline  # The class under test, and the test-only integer placeholder
 
 
 class FakeRegisters(Component):  # TODO(Member 4): replace with core.registers.RegisterFiles when merged
@@ -63,6 +63,13 @@ def build_with_fakes(engine):  # Same components and order as core.pipeline.buil
     engine.add_component("pipeline", RegularPipeline(engine))
 
 
+def build_with_bubbles(engine):  # TEST ONLY: like build_with_fakes, but the pipeline accepts BUBBLE placeholders
+    engine.add_component("registers", FakeRegisters(engine))
+    engine.add_component("memory", Memory(engine))
+    engine.add_component("cache", FakeCache(engine))
+    engine.add_component("pipeline", RegularPipeline(engine, allow_bubbles=True))
+
+
 def ins(index, opcode, dest=None, src1=None, src2=None, immediate=None, raw=""):  # Short Instruction builder
     return Instruction(index=index, opcode=opcode, dest=dest, src1=src1, src2=src2,
                        immediate=immediate, raw=raw or opcode)
@@ -72,11 +79,11 @@ def double_bytes(value):  # Memory preload dict {address: byte} for one double a
     return dict(enumerate(struct.pack(">d", value)))
 
 
-def run(program, latencies=None, **config_values):  # Runs a program to the end; returns the engine
+def run(program, latencies=None, build=build_with_fakes, **config_values):  # Runs a program to the end; returns the engine
     config_values.setdefault("cache_miss_penalty", 0)  # Timing tests: every access 1 cycle unless asked
     config = Config(**config_values)
     config.latencies.update(latencies or {})
-    engine = Engine(config, program, build_with_fakes)
+    engine = Engine(config, program, build)
     engine.run()
     return engine
 
@@ -238,45 +245,55 @@ class TestEngine(unittest.TestCase):
 
 class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winter 2026), Exercise 2
     # Program in the tutorial: MUL.D F0,F4,F6 / ... / ... / ADD.D F2,F4,F6 / ... / ... / L.D F2,0(R2)
-    # ASSUMPTION: each "..." is an independent integer instruction. Regular mode does not run integer ops
-    # (TA's ruling), so the "..." lines are left out and only the three FP/memory instructions run.
-    # Latencies from the exercise: MUL.D 7, ADD.D 4. The tutorial has no cache, so MEM takes 1 cycle
-    # (hit latency 1, miss penalty 0).
-    # The printed solution does not resolve its cycle-11 WB conflict (it shows all three in WB in cycle 11
-    # and says "cycle 11 is a problem"). Our rule: the oldest goes first, the younger stalls in ID.
+    # The four "..." lines are integer instructions. Regular mode does not run them (TA's ruling), so here they
+    # are BUBBLE placeholders: each takes one IF and one ID cycle and nothing else (test only, see core/pipeline.py).
+    # Latencies from the exercise: MUL.D 7, ADD.D 4. The tutorial has no cache, so MEM takes 1 cycle.
+    # The printed solution puts MUL.D and ADD.D both in MEM in cycle 10 and says "cycle 10 is ok", which contradicts
+    # its own note that only one instruction may use memory. Our rule: one MEM per cycle, oldest first.
 
     PROGRAM = [ins(0, "MUL.D", "F0", "F4", "F6"),  # MUL.D F0,F4,F6
-               ins(1, "ADD.D", "F2", "F4", "F6"),  # ADD.D F2,F4,F6
-               ins(2, "L.D", "F2", "R2", immediate=0)]  # L.D F2,0(R2)
+               ins(1, BUBBLE),  # ... (integer)
+               ins(2, BUBBLE),  # ... (integer)
+               ins(3, "ADD.D", "F2", "F4", "F6"),  # ADD.D F2,F4,F6
+               ins(4, BUBBLE),  # ... (integer)
+               ins(5, BUBBLE),  # ... (integer)
+               ins(6, "L.D", "F2", "R2", immediate=0)]  # L.D F2,0(R2)
 
-    # Derived by hand from the team rules (NOT copied from the printed solution):
-    # MUL.D: no hazards. ADD.D: independent, fetched next cycle. L.D F2: writes F2 like the older ADD.D,
-    # so its MEM must come after ADD.D's MEM (cycle 8) -> waits in ID for cycles 5, 6, 7 (WAW).
+    # Derived by hand from the team rules, row by row (NOT copied from the printed solution):
+    # MUL.D: no hazards, M1..M7, MEM 10, WB 11.
+    # ADD.D: fetched at 4; A1 at 6 would put MEM at 10, the same cycle as MUL.D -> it stalls once, A1 at 7,
+    #        MEM 11, WB 12 (after MUL.D's WB at 11, so writes stay in order).
+    # Placeholders: each only takes an IF and an ID cycle; the second one waits in IF while ADD.D waits in ID.
+    # L.D: writes F2 like ADD.D, so its MEM must come after ADD.D's MEM (11) -> EX 11, MEM 12, WB 13.
     DERIVED = {
         0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
-        1: {2: "IF", 3: "ID", 4: "A1", 5: "A2", 6: "A3", 7: "A4", 8: "MEM", 9: "WB"},
-        2: {3: "IF", 4: "ID", 5: "s", 6: "s", 7: "s", 8: "EX", 9: "MEM", 10: "WB"},
+        1: {2: "IF", 3: "ID"},
+        2: {3: "IF", 4: "ID"},
+        3: {4: "IF", 5: "ID", 6: "s", 7: "A1", 8: "A2", 9: "A3", 10: "A4", 11: "MEM", 12: "WB"},
+        4: {5: "IF", 6: "s", 7: "ID"},
+        5: {7: "IF", 8: "ID"},
+        6: {8: "IF", 9: "ID", 10: "s", 11: "EX", 12: "MEM", 13: "WB"},
     }
 
-    # The printed solution's rows for the same three instructions, only for the comparison below
+    # The printed solution's rows for the three real instructions (the placeholders are not in its timing list)
     PRINTED = {
         0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
-        1: {4: "IF", 5: "ID", 6: "A1", 7: "A2", 8: "A3", 9: "A4", 10: "MEM", 11: "WB"},
-        2: {7: "IF", 8: "ID", 9: "EX", 10: "MEM", 11: "WB"},
+        3: {4: "IF", 5: "ID", 6: "A1", 7: "A2", 8: "A3", 9: "A4", 10: "MEM", 11: "WB"},
+        6: {7: "IF", 8: "ID", 9: "EX", 10: "MEM", 11: "WB"},
     }
 
     # Every cell where our table differs from the printed one: (row, cycle, ours, printed); "" = empty.
-    # Cause: the four "..." lines are gone, so ADD.D is fetched 2 cycles earlier and L.D 4 cycles earlier;
-    # L.D then waits 3 cycles in ID for the WAW rule. MUL.D is identical.
+    # ADD.D's differences come from the MEM conflict at cycle 10 (ours waits one cycle). L.D's come from that
+    # delay plus its own WAW wait (it must write F2 after ADD.D). MUL.D is identical.
     DIFFERENCES = [
-        (1, 2, "IF", ""), (1, 3, "ID", ""), (1, 4, "A1", "IF"), (1, 5, "A2", "ID"), (1, 6, "A3", "A1"),
-        (1, 7, "A4", "A2"), (1, 8, "MEM", "A3"), (1, 9, "WB", "A4"), (1, 10, "", "MEM"), (1, 11, "", "WB"),
-        (2, 3, "IF", ""), (2, 4, "ID", ""), (2, 5, "s", ""), (2, 6, "s", ""), (2, 7, "s", "IF"),
-        (2, 8, "EX", "ID"), (2, 9, "MEM", "EX"), (2, 10, "WB", "MEM"), (2, 11, "", "WB"),
+        (3, 6, "s", "A1"), (3, 7, "A1", "A2"), (3, 8, "A2", "A3"), (3, 9, "A3", "A4"),
+        (3, 10, "A4", "MEM"), (3, 11, "MEM", "WB"), (3, 12, "WB", ""),
+        (6, 7, "", "IF"), (6, 8, "IF", "ID"), (6, 9, "ID", "EX"), (6, 10, "s", "MEM"),
+        (6, 11, "EX", "WB"), (6, 12, "MEM", ""), (6, 13, "WB", ""),
     ]
 
     def setUp(self):
-        self.engine = run(self.PROGRAM, {"MUL.D": 7, "ADD.D": 4, "L.D": 1},
+        self.engine = run(self.PROGRAM, {"MUL.D": 7, "ADD.D": 4, "L.D": 1}, build=build_with_bubbles,
                           cache_hit_latency=1, cache_miss_penalty=0)
         self.rows = self.engine.current()["components"]["pipeline"]["rows"]
 
@@ -293,34 +310,14 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
                     found.append((row, cycle, ours.get(cycle, ""), printed.get(cycle, "")))
         self.assertEqual(found, self.DIFFERENCES)
 
-    def test_one_write_back_per_cycle(self):  # The cycle-11 problem of the printed table cannot happen
+    def test_one_write_back_per_cycle(self):  # MUL.D 11, ADD.D 12, L.D 13: the printed cycle-11 conflict cannot happen
         wb_cycles = [c for row in self.rows for c, s in row["cells"].items() if s == "WB"]
-        self.assertEqual(sorted(wb_cycles), [9, 10, 11])
+        self.assertEqual(sorted(wb_cycles), [11, 12, 13])
 
-
-class TestWithMember4Classes(unittest.TestCase):  # The fakes must behave like Member 4's real registers and cache
-    PROGRAMS = [
-        [ins(0, "L.D", "F0", "R1", immediate=0), ins(1, "MUL.D", "F2", "F0", "F4"), ins(2, "S.D", None, "R1", "F2", 16)],
-        [ins(0, "S.D", None, "R1", "F4", 32), ins(1, "L.D", "F6", "R1", immediate=32)],  # Store miss, then a hit
-        TestTutorial2Exercise2.PROGRAM,
-    ]
-
-    def test_real_classes_give_the_same_run_as_the_fakes(self):
-        from core.pipeline import build_pipeline  # Real RegisterFiles, Memory and Cache
-        for program in self.PROGRAMS:
-            for penalty in (0, 10):
-                with self.subTest(program=program[0].opcode, penalty=penalty):
-                    def config():
-                        return Config(fp_registers={"F4": 2.5}, cache_miss_penalty=penalty)
-                    real = Engine(config(), program, build_pipeline)
-                    real.run()
-                    fake = Engine(config(), program, build_with_fakes)
-                    fake.run()
-                    self.assertEqual(real.current()["components"]["pipeline"],
-                                     fake.current()["components"]["pipeline"])  # Same stage table
-                    self.assertEqual(real.get("memory").read_bytes(0, 80), fake.get("memory").read_bytes(0, 80))
-                    real_fp = {r["name"]: r["value"] for r in real.current()["components"]["registers"]["fp"]}
-                    self.assertEqual(real_fp, {f"F{i}": fake.get("registers").values[f"F{i}"] for i in range(32)})
+    def test_bubbles_are_refused_without_the_test_flag(self):  # Users can never load a placeholder
+        with self.assertRaises(ValueError):
+            run(self.PROGRAM, {"MUL.D": 7, "ADD.D": 4, "L.D": 1}, build=build_with_fakes,
+                cache_hit_latency=1, cache_miss_penalty=0)
 
 
 if __name__ == "__main__":

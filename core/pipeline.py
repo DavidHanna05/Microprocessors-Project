@@ -10,6 +10,7 @@ SUPPORTED = ("ADD.D", "SUB.D", "MUL.D", "DIV.D", "L.D", "S.D")  # Opcodes the re
 UNIT_LETTER = {OpType.FP_ADD: "A", OpType.FP_MUL: "M", OpType.FP_DIV: "D"}  # Stage names A1.., M1.., D1..
 STALL = "s"  # What a stalled cell shows (Tutorial 2 style)
 DOUBLE_SIZE = 8  # L.D and S.D move 8 bytes
+BUBBLE = "BUBBLE"  # TEST ONLY: placeholder for an integer slot. Takes one IF and one ID cycle, then leaves.
 
 
 def compute_fp(opcode, x, y):  # Result of one FP operation
@@ -42,10 +43,10 @@ class Row:  # One instruction of the program as it flows through the pipeline (w
 
 
 class RegularPipeline(Component):  # what is known about the whole pipeline
-    def __init__(self, engine):
+    def __init__(self, engine, allow_bubbles=False):  # allow_bubbles: tests only, see BUBBLE
         super().__init__(engine)  # Stores self.engine
         for instruction in engine.program:  # Refuse anything this mode does not run
-            if instruction.opcode not in SUPPORTED:
+            if instruction.opcode not in SUPPORTED and not (allow_bubbles and instruction.opcode == BUBBLE):
                 raise ValueError(f"Line {instruction.index + 1}: {instruction.opcode} is not supported in "
                                  f"regular pipeline mode (only {', '.join(SUPPORTED)})")
         self.rows = []  # Fetched instructions, in program order
@@ -70,6 +71,8 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         for row in self.rows:  # Oldest first, so the oldest wins every conflict
             if row.place == "PLANNED":
                 self._follow_plan(row, cycle)  # Already left ID: do the stage its plan says
+            elif row.place == "ID" and row.instruction.opcode == BUBBLE:
+                row.place = "DONE"  # Placeholder: no hazards, no stages, only its ID cycle
             elif row.place == "ID":
                 if self._try_leave_id(row):  # Hazards cleared: plan made, start its first execute stage
                     self._follow_plan(row, cycle)
