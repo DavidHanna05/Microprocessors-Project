@@ -207,6 +207,7 @@ class TestEngine(unittest.TestCase):
         program = [ins(0, "L.D", "F0", "R1", immediate=0), ins(1, "S.D", None, "R1", "F0", 8)]
         config = Config(memory_preload=double_bytes(4.0), cache_miss_penalty=0)
         engine = Engine(config, program, build_with_fakes)
+        start_bytes = engine.get("memory").read_bytes(8, 8)  # Default memory: 2.0 at 8-15 (clarification 12)
         engine.run()
         first_table = engine.current()["components"]["pipeline"]["rows"]
         self.assertEqual(engine.get("memory").read_bytes(8, 8), struct.pack(">d", 4.0))  # Store happened
@@ -215,7 +216,7 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(start["cycle"], 0)
         self.assertEqual(start["components"]["pipeline"]["rows"], [])  # Empty table
         self.assertEqual(start["components"]["registers"]["F0"], 0.0)  # Registers back to preload
-        self.assertEqual(engine.get("memory").read_bytes(8, 8), bytes(8))  # Memory back to start
+        self.assertEqual(engine.get("memory").read_bytes(8, 8), start_bytes)  # Memory back to start
         self.assertEqual(engine.get("cache").blocks, set())  # Cache empty
         engine.run()
         self.assertEqual(engine.current()["components"]["pipeline"]["rows"], first_table)  # Same run again
