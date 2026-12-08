@@ -7,17 +7,11 @@ from tkinter import ttk  # Treeview = a table widget
 
 from gui.panel import ACCENT, Panel  # Shared base class and pink theme
 from gui.panels.buffers_panel import cell_text  # Same cell format as Member 3's tables (4.00, "block 0 miss")
+from gui.panels.cache_panel import CachePanel  # Member 4: cache slots and hit/miss counters
+from gui.panels.registers_panel import RegistersPanel  # Member 4: R0-R31 and F0-F31
 
 CYCLE_WIDTH = 42  # Pixels per cycle column: room for "MEM"
 FIXED_COLUMNS = [("instruction", "Instruction", 170), ("cache", "Cache", 110)]  # Columns before the cycles
-
-
-def value_text(value):  # Text of one register/cache value (Member 4's formats are not known yet)
-    if value is None:
-        return ""  # Empty field
-    if isinstance(value, float):
-        return f"{value:.2f}"  # FP values as decimals, e.g. 4.00 (clarification 12)
-    return str(value)  # Anything else as it is
 
 
 class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo panels in regular mode
@@ -29,9 +23,8 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         self.stage_table = self._make_stage_table()  # Top: instruction rows, cycle columns
         bottom = tk.Frame(self)  # Bottom: registers, cache and memory side by side
         bottom.pack(fill="both", expand=True)
-        self.register_table = self._make_table(bottom, "Register files", [("name", "Register", 70),
-                                                                          ("value", "Value", 90)])
-        self.cache_table = self._make_table(bottom, "Cache", [("name", "Field", 70), ("value", "Value", 220)])
+        self.registers = self._boxed(bottom, "Register files", RegistersPanel)  # Same panel as Tomasulo mode
+        self.cache = self._boxed(bottom, "Cache", CachePanel)  # Same panel as Tomasulo mode
         self.memory_table = self._make_table(bottom, "Memory", [("addresses", "Addresses", 80),
                                                                 ("bytes", "Bytes (hex)", 200),
                                                                 ("double", "As double", 80)])
@@ -47,6 +40,13 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         down.pack(side="right", fill="y")
         table.pack(side="left", fill="both", expand=True)
         return table
+
+    def _boxed(self, parent, title, panel_class):  # One of Member 4's panels inside a titled box
+        frame = tk.LabelFrame(parent, text=title)
+        frame.pack(side="left", fill="both", expand=True, padx=4, pady=2)  # Side by side
+        panel = panel_class(frame)  # The panel draws itself from the snapshot
+        panel.pack(fill="both", expand=True)
+        return panel
 
     def _make_table(self, parent, title, columns):  # A titled table with a vertical scrollbar
         frame = tk.LabelFrame(parent, text=title)
@@ -70,8 +70,8 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
             text += "   (finished)"
         self.title.config(text=text)
         self._fill_stages(pipeline["rows"], snapshot["cycle"])
-        self._fill_pairs(self.register_table, components.get("registers", {}))
-        self._fill_pairs(self.cache_table, components.get("cache", {}))
+        self.registers.render(snapshot)  # Member 4's panel copies the register files
+        self.cache.render(snapshot)  # Member 4's panel copies the cache
         self._fill_memory(components.get("memory"))
 
     def _fill_stages(self, rows, last_cycle):  # One row per instruction, one column per cycle 1..last_cycle
@@ -88,12 +88,6 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         for row in rows:
             stages = [row["cells"].get(cycle, "") for cycle in cycles]  # "IF", "ID", "s", ... or blank
             table.insert("", "end", values=[row["instruction"], cell_text(row["cache"])] + stages)
-
-    def _fill_pairs(self, table, data):  # Name/value rows from a component snapshot dict
-        # TODO(Member 4): show RegistersPanel / CachePanel content here once their snapshot format exists
-        table.delete(*table.get_children())
-        for name, value in data.items():
-            table.insert("", "end", values=(name, value_text(value)))
 
     def _fill_memory(self, memory):  # Same rows as Member 3's memory window: 8 bytes per row
         table = self.memory_table

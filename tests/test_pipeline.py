@@ -298,5 +298,30 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
         self.assertEqual(sorted(wb_cycles), [9, 10, 11])
 
 
+class TestWithMember4Classes(unittest.TestCase):  # The fakes must behave like Member 4's real registers and cache
+    PROGRAMS = [
+        [ins(0, "L.D", "F0", "R1", immediate=0), ins(1, "MUL.D", "F2", "F0", "F4"), ins(2, "S.D", None, "R1", "F2", 16)],
+        [ins(0, "S.D", None, "R1", "F4", 32), ins(1, "L.D", "F6", "R1", immediate=32)],  # Store miss, then a hit
+        TestTutorial2Exercise2.PROGRAM,
+    ]
+
+    def test_real_classes_give_the_same_run_as_the_fakes(self):
+        from core.pipeline import build_pipeline  # Real RegisterFiles, Memory and Cache
+        for program in self.PROGRAMS:
+            for penalty in (0, 10):
+                with self.subTest(program=program[0].opcode, penalty=penalty):
+                    def config():
+                        return Config(fp_registers={"F4": 2.5}, cache_miss_penalty=penalty)
+                    real = Engine(config(), program, build_pipeline)
+                    real.run()
+                    fake = Engine(config(), program, build_with_fakes)
+                    fake.run()
+                    self.assertEqual(real.current()["components"]["pipeline"],
+                                     fake.current()["components"]["pipeline"])  # Same stage table
+                    self.assertEqual(real.get("memory").read_bytes(0, 80), fake.get("memory").read_bytes(0, 80))
+                    real_fp = {r["name"]: r["value"] for r in real.current()["components"]["registers"]["fp"]}
+                    self.assertEqual(real_fp, {f"F{i}": fake.get("registers").values[f"F{i}"] for i in range(32)})
+
+
 if __name__ == "__main__":
     unittest.main()

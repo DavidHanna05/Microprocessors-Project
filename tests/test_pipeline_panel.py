@@ -5,7 +5,8 @@ import unittest  # Python's built-in test framework
 
 from core.config import Config  # Real config
 from core.engine import Engine  # Real cycle loop, so the panel draws real snapshots
-from tests.test_pipeline import build_with_fakes, ins  # Fake registers/cache (TODO Member 4) and Instruction builder
+from core.pipeline import build_pipeline  # Real registers, memory and cache (Member 4's are merged now)
+from tests.test_pipeline import ins  # Instruction builder
 
 # L.D F0,0(R1) then ADD.D F2,F0,F4: one load-use stall (see tests/test_pipeline.py, test 2)
 PROGRAM = [ins(0, "L.D", "F0", "R1", immediate=0, raw="L.D F0,0(R1)"),
@@ -13,7 +14,7 @@ PROGRAM = [ins(0, "L.D", "F0", "R1", immediate=0, raw="L.D F0,0(R1)"),
 
 
 def make_engine():  # Regular mode engine with a 1-cycle cache, so the table is short
-    return Engine(Config(cache_miss_penalty=0), PROGRAM, build_with_fakes)
+    return Engine(Config(cache_miss_penalty=0), PROGRAM, build_pipeline)
 
 
 class TestPipelinePanel(unittest.TestCase):
@@ -59,10 +60,9 @@ class TestPipelinePanel(unittest.TestCase):
     def test_registers_cache_and_memory(self):
         self.engine.run()
         self.panel.render(self.engine.current())
-        registers = dict(tuple(row) for row in self.table_rows(self.panel.register_table))
-        self.assertEqual(registers["F0"], "4.00")  # Loaded from address 0 (default memory), shown as decimal
-        cache = dict(tuple(row) for row in self.table_rows(self.panel.cache_table))
-        self.assertEqual(cache["blocks"], "[0]")  # Fake cache snapshot
+        fp = self.panel.registers.fp_table  # Member 4's registers panel inside ours
+        self.assertEqual(list(fp.item("F0", "values")), ["F0", "4.00", ""])  # Loaded from address 0, decimal
+        self.assertIn("Hits: 0   Misses: 1", self.panel.cache.summary.cget("text"))  # Member 4's cache panel
         memory = self.table_rows(self.panel.memory_table)
         self.assertEqual(memory[0], ["0-7", "40 10 00 00 00 00 00 00", "4.00"])  # Bytes and the double
 
