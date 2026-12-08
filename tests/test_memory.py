@@ -16,17 +16,36 @@ def make_memory(**config_values):  # Builds a Memory from a Config with some val
 
 
 class TestMemoryStep1(unittest.TestCase):  # Step 1: storing and reading raw bytes
-    def test_starts_empty_with_configured_size(self):
-        memory = make_memory(memory_size=64)  # A small 64-byte memory
-        self.assertEqual(memory.size, 64)  # 64 boxes
-        self.assertEqual(memory.read_bytes(0, 64), bytes(64))  # All of them 0
+    def test_configured_size_and_zeros_after_80(self):
+        memory = make_memory(memory_size=128)  # A small 128-byte memory
+        self.assertEqual(memory.size, 128)  # 128 boxes
+        self.assertEqual(memory.read_bytes(80, 48), bytes(48))  # Everything after the 10 starting doubles is 0
+
+    def test_initial_ten_doubles(self):  # TA clarification: addresses 0..79 hold these 10 doubles
+        memory = make_memory()
+        expected = [4.0, 2.0, 3.0, 6.0, 5.0, 10.0, 7.0, 8.0, 9.0, 9.0]
+        values = [memory.read_value(8 * i, "L.D") for i in range(10)]  # Read 0-7, 8-15, ..., 72-79
+        self.assertEqual(values, expected)
+        self.assertEqual(memory.read_bytes(0, 8), bytes([0x40, 0x10, 0, 0, 0, 0, 0, 0]))  # 4.00 in IEEE 754
+
+    def test_changing_16_to_6_gives_right_bytes(self):  # TA example: 3.00 at 16-23 becomes 6.00
+        memory = make_memory()
+        memory.store_value(16, 6.0, "S.D")
+        self.assertEqual(memory.read_bytes(16, 8), bytes([0x40, 0x18, 0, 0, 0, 0, 0, 0]))  # 6.00 in IEEE 754
+        self.assertEqual(memory.read_value(8, "L.D"), 2.0)  # Neighbours untouched
+        self.assertEqual(memory.read_value(24, "L.D"), 6.0)
+
+    def test_tiny_memory_keeps_only_what_fits(self):
+        memory = make_memory(memory_size=16, block_size=16)  # Room for 2 doubles only
+        self.assertEqual(memory.read_value(0, "L.D"), 4.0)
+        self.assertEqual(memory.read_value(8, "L.D"), 2.0)
 
     def test_write_then_read_4_bytes(self):
         memory = make_memory()
-        memory.write_bytes(8, bytes([0x00, 0x00, 0x27, 0x10]))  # 4 bytes at addresses 8..11
-        self.assertEqual(memory.read_bytes(8, 4), bytes([0x00, 0x00, 0x27, 0x10]))  # Same bytes come back
-        self.assertEqual(memory.read_bytes(7, 1), bytes([0]))  # The box before is untouched
-        self.assertEqual(memory.read_bytes(12, 1), bytes([0]))  # The box after is untouched
+        memory.write_bytes(100, bytes([0x00, 0x00, 0x27, 0x10]))  # 4 bytes at addresses 100..103 (past the starting doubles)
+        self.assertEqual(memory.read_bytes(100, 4), bytes([0x00, 0x00, 0x27, 0x10]))  # Same bytes come back
+        self.assertEqual(memory.read_bytes(99, 1), bytes([0]))  # The box before is untouched
+        self.assertEqual(memory.read_bytes(104, 1), bytes([0]))  # The box after is untouched
 
     def test_preload_from_config(self):
         memory = make_memory(memory_preload={3: 7, "5": 200})  # Address may be a number or text
