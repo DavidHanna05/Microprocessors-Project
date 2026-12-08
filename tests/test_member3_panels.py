@@ -5,7 +5,7 @@ import unittest  # Python's built-in test framework
 
 from gui.panels.buffers_panel import BuffersPanel, cell_text  # Panel and its cell formatting
 from gui.panels.memory_window import MemoryWindow  # Memory window
-from tests.demo_load_store_gui import make_engine  # Real engine + our parts + simple stand-ins
+from demo_p3 import make_engine  # Real engine, memory, buffers, stations, CDB + simple stand-ins
 
 
 class TestDemoRun(unittest.TestCase):  # The demo program, end to end, without a window
@@ -66,6 +66,22 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
         row = window.table.item(window.table.get_children()[10], "values")  # Row 10 = addresses 80-87
         self.assertEqual(row, ("80-87", "40 04 00 00 00 00 00 00", "2.50"))
         self.assertEqual(self.engine.config.memory_preload[80], 0x40)  # Kept in the config, so Reset keeps it
+
+    def test_main_window_shows_our_panel_and_memory(self):  # Slot (1, 0) and the Memory button
+        from gui.main_window import MainWindow
+        window = MainWindow()
+        window.withdraw()
+        try:
+            window.set_engine(self.engine)
+            self.assertIsInstance(window.panels[2], BuffersPanel)  # Third slot = "Load / store buffers"
+            window.open_memory()  # The Memory button
+            self.assertIsInstance(window.memory_window, MemoryWindow)
+            window.run_to_end()
+            self.assertEqual(window.cycle_label.cget("text"), "Cycle 28  (finished)")
+            row = window.memory_window.table.item(window.memory_window.table.get_children()[2], "values")
+            self.assertEqual(row, ("16-23", "40 18 00 00 00 00 00 00", "6.00"))  # Window followed the run
+        finally:
+            window.destroy()
 
     def test_preload_refused_during_run(self):
         window = MemoryWindow(self.root, self.engine, lambda: None)

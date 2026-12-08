@@ -4,13 +4,15 @@
 import tkinter as tk  # Python's built-in GUI library
 from tkinter import ttk  # ttk.Treeview = a table widget
 
-# Columns of each table: (key in the snapshot row, heading shown to the user)
-LOAD_COLUMNS = [("tag", "Tag"), ("busy", "Busy"), ("op", "Op"), ("address", "Address"),
-                ("remaining", "Cycles left"), ("cache", "Cache"), ("result", "Value read"),
-                ("instruction", "Instruction")]
-STORE_COLUMNS = [("tag", "Tag"), ("busy", "Busy"), ("op", "Op"), ("address", "Address"),
-                 ("v", "V"), ("q", "Q"), ("remaining", "Cycles left"), ("cache", "Cache"),
-                 ("instruction", "Instruction")]
+from gui.panel import ROW_BUSY, Panel  # Shared base class and pink theme (Member 4 / Member 2)
+
+# Columns of each table: (key in the snapshot row, heading shown to the user, width in pixels)
+LOAD_COLUMNS = [("tag", "Tag", 45), ("busy", "Busy", 45), ("op", "Op", 50), ("address", "Address", 65),
+                ("remaining", "Cycles left", 80), ("cache", "Cache", 110), ("result", "Value read", 80),
+                ("instruction", "Instruction", 220)]
+STORE_COLUMNS = [("tag", "Tag", 45), ("busy", "Busy", 45), ("op", "Op", 50), ("address", "Address", 65),
+                 ("v", "V", 60), ("q", "Q", 45), ("remaining", "Cycles left", 80), ("cache", "Cache", 110),
+                 ("instruction", "Instruction", 220)]
 
 
 def cell_text(value):  # How one value is written in a table cell
@@ -25,30 +27,31 @@ def cell_text(value):  # How one value is written in a table cell
     return str(value)  # Integers and text as they are
 
 
-class BuffersPanel(tk.Frame):  # Switch the parent to Panel once Member 4 pushes gui/panel.py (Panel is a tk.Frame)
+class BuffersPanel(Panel):  # Shows the load and store buffers of core/load_store.py
     def __init__(self, master):
-        super().__init__(master)  # Create the frame inside its parent window
-        self.load_table = self._make_table("Load buffers", LOAD_COLUMNS)  # Top table
-        self.store_table = self._make_table("Store buffers", STORE_COLUMNS)  # Bottom table
+        super().__init__(master)  # Pink Panel frame inside the main window
+        self.load_table = self._make_table("Load buffers (L)", LOAD_COLUMNS)  # Top table
+        self.store_table = self._make_table("Store buffers (S)", STORE_COLUMNS)  # Bottom table
 
-    def _make_table(self, title, columns):  # A title label plus an empty table with the given columns
-        tk.Label(self, text=title, font=("TkDefaultFont", 10, "bold")).pack(anchor="w")  # Title on the left
-        table = ttk.Treeview(self, columns=[key for key, _ in columns], show="headings", height=3)  # No tree column
-        for key, heading in columns:
+    def _make_table(self, title, columns):  # A titled frame with an empty table inside
+        frame = tk.LabelFrame(self, text=title)  # Title such as "Load buffers (L)"
+        frame.pack(fill="x", padx=4, pady=2)  # Tables stacked from top to bottom
+        table = ttk.Treeview(frame, columns=[key for key, _, _ in columns], show="headings", height=1)  # No tree column
+        for key, heading, width in columns:
             table.heading(key, text=heading)  # Column title
-            table.column(key, width=170 if key == "instruction" else 85, anchor="center")  # Wider for the code line
-        table.tag_configure("busy", background="#fff3c4")  # Busy rows are highlighted in yellow
-        table.pack(fill="x", pady=(0, 8))  # Stretch across, small gap below
+            table.column(key, width=width, anchor="center")  # Width and centred text
+        table.tag_configure("busy", background=ROW_BUSY)  # Busy buffers get a pink row (same as stations)
+        table.pack(fill="x")  # Fill the frame's width
         return table
 
-    def render(self, snapshot):  # Called after every Next/Previous/Reset with the snapshot to show
-        data = snapshot["components"].get("load_store", {"loads": [], "stores": []})  # This component's part
-        self._fill(self.load_table, LOAD_COLUMNS, data["loads"])
-        self._fill(self.store_table, STORE_COLUMNS, data["stores"])
+    def render(self, snapshot):  # Called by the main window after every Next/Previous/Run/Reset
+        data = snapshot["components"].get("load_store", {})  # Empty if not registered
+        self._fill(self.load_table, LOAD_COLUMNS, data.get("loads", []))  # Empty tables if a stand-in has no rows
+        self._fill(self.store_table, STORE_COLUMNS, data.get("stores", []))  # (e.g. the fake loads in demo_p2)
 
     def _fill(self, table, columns, rows):  # Replaces the table's rows with the snapshot rows
         table.delete(*table.get_children())  # Remove the old rows (* passes each row id separately)
         for row in rows:  # One snapshot row = one table row
-            values = [cell_text(row[key]) for key, _ in columns]  # Cells in column order
-            table.insert("", "end", values=values, tags=("busy",) if row["busy"] else ())  # Yellow if busy
-        table.configure(height=max(len(rows), 1))  # Show every row without scrolling
+            values = [cell_text(row[key]) for key, _, _ in columns]  # Cells in column order
+            table.insert("", "end", values=values, tags=("busy",) if row["busy"] else ())  # Pink if busy
+        table.configure(height=max(len(rows), 1))  # One visible line per buffer (the user chooses how many)

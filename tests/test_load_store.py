@@ -226,16 +226,29 @@ class TestExecutionStep5(unittest.TestCase):  # Step 5: execution timing, result
             run_cycle(buffers, engine, cycle)
         self.assertEqual([r.exec_start for r in records], [2, 2, 3])  # Third waits until both finish (they end in 2)
 
-    def test_unresolved_branch_blocks_start(self):  # No speculation
+    def test_load_executes_behind_unresolved_branch(self):  # TA (8 Dec): execute yes, write waits (the CDB holds it)
         buffers, engine = make_buffers()
         record = make_record(1, "L.D", dest="F0")
         buffers.accept(record, 0, None, None, 1)
         engine.get("branch").allowed = False  # An older branch is still unresolved
         run_cycle(buffers, engine, 2)
-        self.assertIsNone(record.exec_start)
-        engine.get("branch").allowed = True  # Branch resolved
-        run_cycle(buffers, engine, 3)
-        self.assertEqual(record.exec_start, 3)
+        self.assertEqual((record.exec_start, record.exec_end), (2, 2))  # Executes anyway
+
+    def test_store_waits_for_branch_before_writing(self):  # A store must not write memory behind a branch
+        buffers, engine = make_buffers()
+        record = make_record(1, "S.D", src1="R0", src2="F2")
+        buffers.accept(record, 16, 6.0, None, 1)
+        engine.get("branch").allowed = False  # An older branch is still unresolved
+        for cycle in range(1, 6):
+            run_cycle(buffers, engine, cycle)
+        self.assertEqual(record.exec_end, 2)  # Executed in cycle 2
+        self.assertIsNone(record.write_cycle)  # But has not written
+        self.assertEqual(engine.get("memory").read_value(16, "L.D"), 3.0)  # Memory unchanged
+        self.assertTrue(buffers.stores[0].busy)  # Still holding address and value
+        engine.get("branch").allowed = True  # Branch resolved (predicted correctly)
+        run_cycle(buffers, engine, 6)
+        self.assertEqual(record.write_cycle, 6)  # Writes now
+        self.assertEqual(engine.get("memory").read_value(16, "L.D"), 6.0)
 
     def test_release_frees_next_cycle(self):
         buffers, engine = make_buffers(station_sizes={"A": 1, "M": 1, "I": 1, "L": 1, "S": 1, "B": 1})

@@ -123,7 +123,7 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
             return False
         if entry.v_arrival is not None and entry.v_arrival >= cycle:  # Value arrived this cycle: start next cycle
             return False
-        return self.engine.get("branch").can_execute(record)  # No speculation: wait while an older branch is unresolved
+        return True  # TA (8 Dec): may EXECUTE behind an unresolved branch; only the write waits (see write_result)
 
     # Begin executing: ask the cache, set the countdown
     def _start(self, entry, cycle):  # Begins execution: access the cache once and work out how long it takes
@@ -160,6 +160,8 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
     def write_result(self, cycle):  # Phase 1: stores finished last cycle (or earlier) now complete; no CDB for stores
         for entry in self.stores:
             if entry.busy and entry.record.exec_end is not None and entry.record.exec_end < cycle:
+                if not self.engine.get("branch").can_execute(entry.record):  # Older branch unresolved: no memory write yet
+                    continue  # Stays busy (holding address and value); tried again next cycle
                 data = self.engine.get("memory").value_to_bytes(entry.v, data_opcode(entry.record.instruction))  # Value -> bytes
                 self.engine.get("cache").write(entry.address, data)  # The actual write: not counted, write-through to memory
                 entry.record.write_cycle = cycle  # Shown in the "Write" column (Lecture 13: S.D executes 16, writes 17)
@@ -180,7 +182,7 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
     def flush(self, after_issue_no):  # Wrong branch prediction: drop every load/store issued after the branch
         for entry in self.loads + self.stores:
             if entry.busy and entry.record.issue_no > after_issue_no:  # Younger than the branch
-                entry.clear(free_from=self.engine.cycle + 1)  # They never started (no speculation), so nothing to undo
+                entry.clear(free_from=self.engine.cycle + 1)  # They may have executed, but never wrote memory/CDB: nothing to undo
 
     # Are all rows empty?
     def is_idle(self):  # The run can only end when no load or store is left in a buffer
