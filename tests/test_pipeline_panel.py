@@ -93,6 +93,23 @@ class TestMainWindowShowsPipeline(unittest.TestCase):
         self.assertFalse(self.window.grid_frame.winfo_manager())  # Grid hidden
         self.assertEqual(len(self.window.pipeline_panel.stage_table.get_children()), 2)
 
+    def test_register_preload_in_regular_mode(self):  # Clarification 11 in the pipeline view
+        self.window.set_engine(make_engine())  # Cycle 0 of a pipeline run
+        registers = self.window.pipeline_panel.registers  # Member 4's panel inside the pipeline view
+        self.assertTrue(registers.apply_edit("F4", "1.5"))  # Same as double-clicking F4 and typing 1.5
+        self.assertEqual(self.window.engine.config.fp_registers["F4"], 1.5)  # Stored in the config
+        self.assertEqual(list(registers.fp_table.item("F4", "values")), ["F4", "1.50", ""])  # Shown at once
+        self.window.engine.run()  # ADD.D F2 = F0 (4.0 from memory) + F4
+        fp = {r["name"]: r["value"] for r in self.window.engine.current()["components"]["registers"]["fp"]}
+        self.assertEqual(fp["F2"], 5.5)  # The run used the preloaded value
+
+    def test_register_preload_refused_after_start(self):
+        self.window.set_engine(make_engine())
+        self.window.engine.next()  # Cycle 1: the run has started
+        self.window.refresh()
+        self.assertFalse(self.window.pipeline_panel.registers.apply_edit("F4", "1.5"))
+        self.assertNotIn("F4", self.window.engine.config.fp_registers)
+
     def test_tomasulo_snapshot_shows_grid(self):
         from tests.test_main_window import FakeEngine  # Tomasulo-style snapshots with stations
         self.window.set_engine(FakeEngine())

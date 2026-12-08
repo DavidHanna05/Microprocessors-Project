@@ -36,6 +36,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self._make_top_bar()  # Buttons, cycle counter, mode switch
         self.panels = self._make_grid()  # Every panel, in its fixed slot
         self.pipeline_panel = PipelineWindow(self)  # Shown instead of the grid in regular mode
+        self.pipeline_panel.registers.on_edit = self.preload_register  # Register preload works in regular mode too
 
     # ---------- building the window ----------
 
