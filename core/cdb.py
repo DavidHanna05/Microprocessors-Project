@@ -12,10 +12,12 @@ class CDB(Component):  # One bus: at most one result is broadcast per cycle
         super().__init__(engine)  # Keeps self.engine so we can reach the producers and broadcast
         self.sent = None  # What was broadcast this cycle: (record, tag, value), or None if the bus was idle
         self.waiting = []  # Results that were ready this cycle but lost: (record, tag, value)
+        self.held = []  # Tags that finished but may not write yet: an older branch is unresolved
 
     def write_result(self, cycle):  # Phase 1 of every cycle: put the oldest ready result on the bus
         self.sent = None  # Forget last cycle's broadcast
         self.waiting = []  # And last cycle's losers (they ask again below if still ready)
+        self.held = []  # And last cycle's held results (they are checked again below)
         candidates = self._collect(cycle)  # Every result ready this cycle, with the component it came from
         if len(candidates) == 0:  # Nothing finished: no broadcast at all (a broadcast with tag None
             return  # would wrongly match every register and station whose Q is None)
@@ -32,8 +34,14 @@ class CDB(Component):  # One bus: at most one result is broadcast per cycle
         for name in PRODUCERS:  # "stations" then "load_store"
             owner = self.engine.get(name)  # The component that holds these results
             for record, tag, value in owner.ready_results(cycle):  # Only results that ended before this cycle
-                candidates.append((record, tag, value, owner))  # Keep the owner so we can release it later
-        return candidates  # Empty if nothing finished
+                if self._may_write(record):  # No older branch is waiting to resolve
+                    candidates.append((record, tag, value, owner))  # Keep the owner so we can release it later
+                else:  # Executed behind an unresolved branch: keep the result, do not write it yet
+                    self.held.append(tag)  # Shown in the panel; it is offered again next cycle
+        return candidates  # Empty if nothing may write
+
+    def _may_write(self, record):  # TA's rule: execute behind a branch, but write only after it resolves
+        return self.engine.get("branch").can_execute(record)  # Member 5: False while an older branch is unresolved
 
     def _oldest(self, candidates):  # The candidate issued first (smallest issue_no)
         best = candidates[0]  # Start with the first one
@@ -55,4 +63,7 @@ class CDB(Component):  # One bus: at most one result is broadcast per cycle
         waiting = []  # Tags that are ready but lost this cycle
         for record, tag, value in self.waiting:  # Each loser
             waiting.append(tag)  # Only the tag is shown, e.g. ["A2"]
-        return {"sent": sent, "waiting": waiting}  # The panel shows: CDB: M1 = 6.0, waiting: A2
+        held = []  # Tags held back by an unresolved branch
+        for tag in self.held:  # Copy, so the snapshot does not change later
+            held.append(tag)
+        return {"sent": sent, "waiting": waiting, "held": held}  # Panel: CDB: M1 = 6.0, waiting: A2, held: A1

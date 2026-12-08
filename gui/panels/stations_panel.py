@@ -75,6 +75,9 @@ class StationsPanel(Panel):  # Shows the stations of core/stations.py and the CD
             text = "CDB: " + sent["tag"] + " = " + str(sent["value"]) + "   (" + sent["instruction"] + ")"  # Tag = value
         if len(cdb["waiting"]) > 0:  # Results that lost the bus this cycle and retry next cycle
             text = text + "   waiting: " + ", ".join(cdb["waiting"])
+        held = cdb.get("held", [])  # Results held back by an unresolved branch (empty list if missing)
+        if len(held) > 0:  # They executed but may not write until the branch resolves
+            text = text + "   held (branch): " + ", ".join(held)
         return text  # e.g. "CDB: L2 = 2.0   (#2 L.D ...)   waiting: I1"
 
 
@@ -98,7 +101,7 @@ def preview_snapshot():  # Fake snapshot: Lecture 11-12 Example 1 at the end of 
                   {"tag": "I3", "busy": False, "op": None, "vj": None, "vk": None, "qj": None, "qk": None,
                    "a": None, "remaining": None, "instruction": ""}]},
         "cdb": {"sent": {"tag": "L2", "value": 2.0, "instruction": "#2 L.D F2, 45(R3) (iteration 1)"},
-                "waiting": ["I1"]}}}  # I1 is made up, to show what a waiting result looks like
+                "waiting": ["I1"], "held": []}}}  # I1 is made up, to show what a waiting result looks like
 
 
 if __name__ == "__main__":  # Only runs when this file is started directly (the preview), not on import

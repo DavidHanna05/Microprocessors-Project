@@ -41,9 +41,11 @@ class FakeLoadStore(Component):  # Stands in for Member 3's buffers: loads finis
         return True
 
 
-class FakeBranch(Component):  # No branches in these tests: everything may execute
+class FakeBranch(Component):  # Stands in for Member 5: allowed = False pretends an older branch is unresolved
+    allowed = True  # Default: no branch, everything may write
+
     def can_execute(self, record):
-        return True
+        return self.allowed
 
 
 class FakeIssue(Component):  # Issues a fixed plan: {cycle: ("rs", instruction, vj, vk, qj, qk)}
@@ -89,6 +91,21 @@ def ins(opcode, dest=None, src1=None, src2=None, immediate=None, index=0, raw=No
 
 
 class TestCDBStep4(unittest.TestCase):
+    def test_result_held_while_branch_unresolved(self):
+        # TA's rule: ADD.D behind an unresolved branch executes (2-3) but may not write until it resolves.
+        engine = make_engine({1: ("rs", ins("ADD.D", "F2", "F4", "F6"), 1.0, 2.0, None, None)})
+        engine.get("branch").allowed = False  # An older branch is still unresolved
+        for _ in range(5):  # Cycles 1 to 5
+            engine.step()
+        add = engine.get("issue").records[0]
+        self.assertEqual((add.exec_start, add.exec_end), (2, 3))  # It executed anyway
+        self.assertIsNone(add.write_cycle)  # But nothing was written
+        self.assertEqual(engine.history[5]["cdb"], [])  # The bus stayed idle
+        self.assertEqual(engine.history[5]["components"]["cdb"]["held"], ["A1"])  # Shown as held
+        engine.get("branch").allowed = True  # The branch resolved (correct prediction)
+        engine.step()  # Cycle 6
+        self.assertEqual(add.write_cycle, 6)  # Writes in the first cycle it is allowed to
+
     def test_same_cycle_conflict_older_wins(self):
         # ADDI issued in 1 (issue_no 1, latency 3): executes 2-4, ready in 5.
         # ADD.D issued in 2 (issue_no 2, latency 2): executes 3-4, ready in 5 too.

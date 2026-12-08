@@ -153,8 +153,10 @@ comments (`;` or `//`) ignored.
 **Branches:** 2-bit predictor (a prediction changes only after two misses in a row, Lecture 3),
 **starting state 11 = strongly taken** (clarification 7). One counter is enough because tests have one
 branch; keeping a dict keyed by branch index is fine too, as long as every new entry starts at 11. Instructions after a
-branch are issued on the predicted path but **do not start executing until the branch resolves** (no
-speculation). The branch resolves in its write-result step (exec_end + 1). On a misprediction: call
+branch are issued on the predicted path and **may execute**, but **may not write their result (CDB,
+registers or memory) until the branch resolves** (TA's ruling, 8 Dec; still no speculation: nothing is
+written before the branch resolves). The CDB checks `branch.can_execute(record)` before writing;
+store buffers check it before writing to memory. The branch resolves in its write-result step (exec_end + 1). On a misprediction: call
 `engine.flush(branch_issue_no)`, restore the register status checkpoint taken when the branch issued,
 and redirect the issue unit to the correct instruction.
 
@@ -244,8 +246,9 @@ and redirect the issue unit to the correct instruction.
   `ready_results(cycle)`, `release(tag, cycle)`.
 - **branch** (M5): `has_free(cycle)`, `predict(index) -> bool` (True = taken),
   `accept(record, vj, vk, qj, qk, predicted_taken, checkpoint_id, cycle) -> tag`,
-  `can_execute(record) -> bool` (False while an older branch is unresolved; stations and buffers must
-  check this before starting execution).
+  `can_execute(record) -> bool` (False while an older branch is unresolved; the name is kept, but it now
+  means "may WRITE": the CDB checks it before broadcasting and store buffers before writing memory;
+  execution itself is not blocked).
 - **cdb** (M2): in `write_result`, collects `ready_results(cycle)` from `stations` and `load_store`,
   broadcasts the oldest with `engine.broadcast(tag, value)`, sets `record.write_cycle = cycle`, and
   calls `release(tag, cycle)` on its owner.
@@ -296,7 +299,7 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    store the arrival cycle.
    *Test:* station waiting on `L1` gets the value; others ignore it.
 3. **Execution:** in `execute(cycle)` start an entry when both Q are empty, `arrival < cycle`,
-   `record.issue_cycle < cycle`, and `branch.can_execute(record)`; set `exec_start`,
+   `record.issue_cycle < cycle` (an unresolved branch does NOT block execution); set `exec_start`,
    `remaining = latency`; count down; at 0 set `exec_end` and compute the value
    (FP: + - * /, `.S` rounded to 32-bit; integer: `wrap_int`; divide by zero gives `inf`/`nan`, never crashes).
    *Test:* reproduce Lecture 11-12 Example 1 timings (MUL.D 6…15, write 16) using fake loads.
@@ -328,7 +331,8 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    *Test:* the Lecture 13 Part 2 slide 25 case first (clarification 2), then the slides 26-34 cases
    (LD 10(R1), SD 12(R2), ... with R1=10, R2=8, R3=6, R4=4). Also: two non-clashing loads execute in
    the same cycles (clarification 3).
-5. **Execution:** start when ready (as in Member 2 step 3, including `branch.can_execute`): call
+5. **Execution:** start when ready (as in Member 2 step 3; loads execute behind an unresolved branch,
+   the CDB holds back their write; a **store** must not write memory while `branch.can_execute` is False): call
    `cache.access` at start, `remaining = latency_of(op) + cache_cycles`; loads keep the read data and
    convert it with `bytes_to_value`; stores write in `write_result` the cycle after `exec_end` (no CDB),
    then free. Implement `ready_results` / `release` for loads (freed from `cycle + 1`), and `flush`.
@@ -378,8 +382,8 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    taken); the brief's loop (4 iterations) mispredicts only on the exit.
 3. **Branch unit** (`BranchUnit(Component)`): B stations; `has_free`, `accept`, `on_cdb` for operands;
    execute like an integer station (compare src1 with src2, or with 0 for BEQZ/BNEZ);
-   `can_execute(record)` = no unresolved branch older than `record`.
-   *Test:* an instruction issued after an unresolved branch cannot start.
+   `can_execute(record)` = no unresolved branch older than `record` (used before WRITING, not executing).
+   *Test:* an instruction issued after an unresolved branch executes but is not written until it resolves.
 4. **Resolve and flush:** in `write_result` (the cycle after `exec_end`), compare the outcome with the
    prediction, `update` the predictor; if wrong: `engine.flush(record.issue_no)`,
    `registers.restore(checkpoint)`, `issue.redirect(correct_index)`; else `drop_checkpoint`. Free the station.

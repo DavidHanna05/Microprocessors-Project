@@ -102,7 +102,7 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
 
     def _execute_station(self, station, cycle):  # One cycle of work for one station
         if station.remaining is None:  # Not started yet
-            if not self._can_start(station, cycle):  # Operands missing, too early, or behind a branch
+            if not self._can_start(station, cycle):  # Operands missing or too early
                 return  # Try again next cycle
             station.remaining = self.engine.config.latency_of(station.op)  # e.g. 10 for MUL.D
             station.record.exec_start = cycle  # First execute cycle, shown in the status table
@@ -141,7 +141,7 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
         for kind in MY_KINDS:  # Look at every station
             for station in self.stations[kind]:  # e.g. A1, A2, A3
                 if station.busy and station.record.issue_no > after_issue_no:  # Younger than the branch = wrong path
-                    station.clear()  # Forget it: it never executed (no speculation), so nothing to undo
+                    station.clear()  # Forget it: it may have executed, but its result was never written, so nothing to undo
                     station.free_from = cycle + 1  # Same rule as release: usable from the next cycle
 
     def _can_start(self, station, cycle):  # True if the instruction may begin executing this cycle
@@ -151,7 +151,7 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
             return False  # Broadcast in t is usable from t+1 (write result runs before execute)
         if station.record.issue_cycle >= cycle:  # Issued this cycle
             return False  # Issued in N, executes in N+1 at the earliest
-        return self.engine.get("branch").can_execute(station.record)  # No speculation: wait for older branches hat return true law ana mesh ba3d an unresolved branch
+        return True  # Ready. Even behind an unresolved branch it may execute (TA): the CDB holds back its write
 
     def _compute(self, station):  # The value this instruction produces
         if station.op in INT_RESULT_BITS:  # ADDI, SUBI, DADDI, DSUBI

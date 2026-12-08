@@ -240,16 +240,14 @@ class TestStationsStep3(unittest.TestCase):  # Step 3: execution timing and resu
             self.run_cycle(cycle)
         self.assertIsNone(record.exec_start)  # L1 never broadcast: never starts
 
-    def test_waits_for_older_branch(self):
+    def test_executes_behind_unresolved_branch(self):
         record = make_record(1, "ADD.D", "F2", "F4", "F6", cycle=1)
         self.rs.accept(record, 1.0, 2.0, None, None, 1)
         self.rs.engine.branch.allowed = False  # An older branch is not resolved yet
         self.run_cycle(2)
         self.run_cycle(3)
-        self.assertIsNone(record.exec_start)  # No speculation: must wait
-        self.rs.engine.branch.allowed = True  # Branch resolved
-        self.run_cycle(4)
-        self.assertEqual(record.exec_start, 4)
+        self.assertEqual((record.exec_start, record.exec_end), (2, 3))  # TA: it executes anyway
+        self.assertEqual(len(self.rs.ready_results(4)), 1)  # Result kept; the CDB decides when it may write
 
     def test_latency_one_starts_and_ends_same_cycle(self):
         record = make_record(1, "ADDI", "R1", "R1", immediate=8, cycle=1)
