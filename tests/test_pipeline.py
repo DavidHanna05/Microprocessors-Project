@@ -170,7 +170,7 @@ class TestCache(unittest.TestCase):
         engine = run(program, cache_hit_latency=1, cache_miss_penalty=10, block_size=16)
         self.assertEqual(stages(engine, 0).count("MEM"), 1 + 10)  # Miss
         self.assertEqual(stages(engine, 1).count("MEM"), 1)  # Same block: hit
-        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX"] + ["s"] * 10 + ["MEM", "WB"])  # Frozen meanwhile
+        self.assertEqual(stages(engine, 1), ["IF", "ID"] + ["s"] * 10 + ["EX", "MEM", "WB"])  # Waits in ID, no freeze
         self.assertEqual(len(engine.get("cache").accesses), 2)  # Each load calls the cache exactly once
 
     def test_store_miss_takes_full_cache_time(self):  # Stores are timed and counted too, then really written

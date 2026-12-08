@@ -34,7 +34,9 @@ class Row:  # One instruction of the program as it flows through the pipeline (w
         self.place = "IF"  # Where it is now
         self.plan = {}  # step -> stage name, fixed when it leaves ID
         self.exec_start = None  # Step of its first execute stage
-        self.mem_step = None  # Step of its MEM stage
+        self.mem_end = None  # Last MEM step (a cache miss makes it later)
+        self.write_step = None  # Step of its WB: the register is written then
+        self.cache_cycles = None  # Cycles of its cache access (set on its first try to leave ID)
         self.ready_step = None  # Step at whose end its result can be forwarded (None for stores)
         self.value = None  # Result: FP result, loaded value, or value stored
         self.address = None  # Effective address (loads and stores)
@@ -51,22 +53,12 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
                                  f"regular pipeline mode (only {', '.join(SUPPORTED)})")
         self.rows = []  # Fetched instructions, in program order
         self.pc = 0  # Index of the next instruction to fetch
-        self.step = 0  # Steps the pipeline has moved (frozen cycles are not counted)
-        self.freeze_left = 0  # Extra cycles the pipeline stays frozen for a long cache access
-        self.frozen_row = None  # The load/store whose cache access froze the pipeline
-        self.mem_taken = set()  # Steps already reserved for MEM by an instruction that left ID
-        self.last_memory_mem = 0  # MEM step of the newest load/store (loads/stores use MEM in order)
+        self.step = 0  # Steps the pipeline has moved
+        self.mem_taken = set()  # Steps already reserved for MEM (a cache miss reserves all its cycles)
+        self.last_memory_end = 0  # Last MEM step of the newest load/store (they use memory in order)
 
     # ---------- one cycle ----------
     def execute(self, cycle):  # Everything happens here, oldest instruction first
-        if self.freeze_left > 0:  # A long cache access is still going on: nothing moves
-            self.freeze_left -= 1  # One extra cycle used up
-            for row in self.rows:
-                if row is self.frozen_row:
-                    row.cells[cycle] = "MEM"  # The load/store is still accessing the cache
-                elif row.place != "DONE":
-                    row.cells[cycle] = STALL  # Everyone else waits
-            return
         self.step += 1  # The pipeline moves one step this cycle
         for row in self.rows:  # Oldest first, so the oldest wins every conflict
             if row.place == "PLANNED":
@@ -96,12 +88,15 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
     # ---------- hazard detection in ID ----------
     def _try_leave_id(self, row):  # Starts execution this step if every hazard check passes
         instruction = row.instruction
+        is_memory = instruction.op_type in (OpType.LOAD, OpType.STORE)  # L.D or S.D
+        if is_memory:
+            self._prepare_memory(row)  # Address and cache time, counted once even if the instruction waits here
         start = self.step  # First execute stage would be this step
         latency = self.engine.config.latency_of(instruction.opcode)  # Number of execute stages
         mem = start + latency  # MEM right after the last execute stage
-        is_memory = instruction.op_type in (OpType.LOAD, OpType.STORE)  # L.D or S.D
-        if instruction.op_type == OpType.STORE:  # S.D needs its value only at MEM (forwarded into MEM)
-            needs = [(instruction.src2, mem)]
+        mem_end = mem + row.cache_cycles - 1 if is_memory else mem  # A cache miss keeps MEM busy for all its cycles
+        if instruction.op_type == OpType.STORE:  # S.D needs its value only when it is written (end of MEM)
+            needs = [(instruction.src2, mem_end)]
         elif is_memory:  # L.D only needs its base register, and R registers never change in this mode
             needs = []
         else:  # FP op needs both operands at its first execute stage
@@ -110,14 +105,14 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             producer = self._producer(row, reg)
             if producer is not None and producer.ready_step >= needed_step:
                 return False  # Value not produced yet: stall
-        if mem in self.mem_taken:  # 2. Structural hazard: MEM (and so WB) already used that step
+        if any(step in self.mem_taken for step in range(mem, mem_end + 1)):  # 2. Structural: MEM busy
             return False
-        if is_memory and mem <= self.last_memory_mem:  # Loads/stores reach memory in program order
+        if is_memory and mem <= self.last_memory_end:  # Loads/stores use memory in program order
             return False
         older_writer = self._producer(row, instruction.dest) if instruction.dest else None
-        if older_writer is not None and mem <= older_writer.mem_step:  # WAW: write after the older write
+        if older_writer is not None and mem_end + 1 <= older_writer.write_step:  # WAW: write after the older write
             return False
-        self._make_plan(row, start, latency, mem)  # All clear: fix the plan
+        self._make_plan(row, start, latency, mem, mem_end)  # All clear: fix the plan
         return True
 
     def _producer(self, row, reg):  # Newest older instruction that writes reg (None: value is in the register file)
@@ -126,7 +121,7 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
                 return older
         return None
 
-    def _make_plan(self, row, start, latency, mem):  # Writes down the stage of every remaining step
+    def _make_plan(self, row, start, latency, mem, mem_end):  # Writes down the stage of every remaining step
         op_type = row.instruction.op_type
         if op_type in UNIT_LETTER:  # FP unit: A1..An, M1..Mn or D1..Dn
             names = [f"{UNIT_LETTER[op_type]}{i}" for i in range(1, latency + 1)]
@@ -136,41 +131,44 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             names = [f"EX{i}" for i in range(1, latency + 1)]  # User chose a longer address calculation
         for offset, name in enumerate(names):
             row.plan[start + offset] = name  # One execute stage per step
-        row.plan[mem] = "MEM"
-        row.plan[mem + 1] = "WB"
+        for step in range(mem, mem_end + 1):
+            row.plan[step] = "MEM"  # A cache miss keeps MEM busy for hit latency + penalty steps
+            self.mem_taken.add(step)  # Nobody else may use MEM in those steps
+        row.plan[mem_end + 1] = "WB"
         row.exec_start = start
-        row.mem_step = mem
-        self.mem_taken.add(mem)  # Nobody else may use MEM in that step
+        row.mem_end = mem_end
+        row.write_step = mem_end + 1  # The register is written in this step
         if op_type == OpType.LOAD:
-            row.ready_step = mem  # Loaded value is forwarded after MEM
-            self.last_memory_mem = mem
+            row.ready_step = mem_end  # Loaded value is forwarded after MEM
+            self.last_memory_end = mem_end
         elif op_type == OpType.STORE:
-            self.last_memory_mem = mem  # A store produces no register value
+            self.last_memory_end = mem_end  # A store produces no register value
         else:
             row.ready_step = mem - 1  # FP result is forwarded after the last FP stage
         row.place = "PLANNED"
+
+    def _prepare_memory(self, row):  # Once per load/store: effective address, then the counted cache access
+        if row.cache_cycles is not None:
+            return  # Already done on an earlier try (the instruction was waiting in ID)
+        instruction = row.instruction
+        row.address = (instruction.immediate or 0) + self._read_register(instruction.src1)  # offset + base
+        if instruction.op_type == OpType.LOAD:
+            row.value, row.cache_cycles, row.cache_result = self._cache_load(row)
+        else:  # Store: timed and counted now, its bytes are written at the end of MEM
+            _, row.cache_cycles, row.cache_result = self.engine.get("cache").access(row.address, DOUBLE_SIZE, False)
 
     # ---------- doing the work of each stage ----------
     def _follow_plan(self, row, cycle):  # Shows the planned stage and does its work
         stage = row.plan[self.step]
         row.cells[cycle] = stage
         instruction = row.instruction
-        if self.step == row.exec_start:  # First execute stage
-            if instruction.op_type in UNIT_LETTER:  # FP op: operands were forwarded in time, compute now
-                x = self._operand(row, instruction.src1)
-                y = self._operand(row, instruction.src2)
-                row.value = compute_fp(instruction.opcode, x, y)
-            else:  # L.D / S.D: effective address = offset + base register
-                row.address = (instruction.immediate or 0) + self._read_register(instruction.src1)
-        elif stage == "MEM" and row.address is not None:  # Load/store accesses the cache
-            if instruction.op_type == OpType.LOAD:
-                row.value, cache_cycles = self._cache_load(row)
-            else:
-                row.value = self._operand(row, instruction.src2)  # Store value (forwarded into MEM)
-                cache_cycles = self._cache_store(row)
-            if cache_cycles > 1:  # Longer than one cycle: freeze everything for the extra cycles
-                self.freeze_left = cache_cycles - 1
-                self.frozen_row = row
+        if self.step == row.exec_start and instruction.op_type in UNIT_LETTER:  # FP op: operands were forwarded in time
+            x = self._operand(row, instruction.src1)
+            y = self._operand(row, instruction.src2)
+            row.value = compute_fp(instruction.opcode, x, y)
+        elif self.step == row.mem_end and instruction.op_type == OpType.STORE:  # Last MEM step: the store is written
+            row.value = self._operand(row, instruction.src2)  # Store value (forwarded into MEM)
+            self._cache_store(row)
         elif stage == "WB":
             if instruction.dest is not None:
                 self.engine.get("registers").write(instruction.dest, row.value)  # Write the register file
@@ -190,20 +188,15 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
 
     def _cache_load(self, row):  # cache.access(addr, size, is_write, data) -> (data, cache_cycles, results)
         data, cache_cycles, results = self.engine.get("cache").access(row.address, DOUBLE_SIZE, False)
-        row.cache_result = results  # e.g. [(0, "miss")]
-        return self.engine.get("memory").bytes_to_value(data, "L.D"), cache_cycles  # 8 bytes -> double
+        return self.engine.get("memory").bytes_to_value(data, "L.D"), cache_cycles, results  # 8 bytes -> double
 
-    def _cache_store(self, row):  # Member 4's cache: access() = timed, counted (write-allocate); write() = the real write
-        cache = self.engine.get("cache")
-        _, cache_cycles, results = cache.access(row.address, DOUBLE_SIZE, False)  # Hit/miss and time of the store
+    def _cache_store(self, row):  # Member 4's cache: the real write, at the end of MEM (access() was counted before)
         data = self.engine.get("memory").value_to_bytes(row.value, "S.D")  # double -> 8 bytes (IEEE 754)
-        cache.write(row.address, data)  # Cache and memory both change (write-through)
-        row.cache_result = results
-        return cache_cycles
+        self.engine.get("cache").write(row.address, data)  # Cache and memory both change (write-through)
 
     # ---------- engine hooks ----------
     def is_idle(self):  # Finished when everything was fetched and written back
-        return (self.pc >= len(self.engine.program) and self.freeze_left == 0
+        return (self.pc >= len(self.engine.program)
                 and all(row.place == "DONE" for row in self.rows))
 
     def snapshot(self):  # Stage table for the pipeline window: one row per instruction, cycle -> cell
