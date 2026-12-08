@@ -12,10 +12,50 @@ reservation station and buffer, both register files, the cache, and the CDB.
 - **Deadline:** submission Thu 10 Dec 2026, 11:59 PM. Evaluation 12-19 Dec: **every member must be able
   to explain every part**, so keep code simple and commented.
 - **Python 3.10+**, standard library only (Tkinter, unittest, struct). No pip packages.
-- **Source of truth, in this order:** (1) the project brief, (2) Lectures 11-12 and 13 (Tomasulo),
-  (3) Lectures 1-3 (MIPS, pipeline, 2-bit predictor), (4) this file. If the brief says nothing,
+- **Source of truth, in this order:** (1) the professor's **Project clarifications** (posted after the
+  brief; they override it, see "Clarifications from the professor" below), (2) the project brief,
+  (3) Lectures 11-12 and 13 (Tomasulo), (4) Tutorial 2 solutions (regular pipeline tables),
+  (5) Lectures 1-3 (MIPS, pipeline, 2-bit predictor), (6) this file. If the brief says nothing,
   follow the lecture. If you find a contradiction, ask the team before coding around it.
 - **Tracker (tasks, conventions, tests):** the team Google Sheet. Update your task status there.
+
+## Clarifications from the professor (override the brief and the old plan)
+
+These were posted after this file was first written. Where anything below in this file disagrees,
+**this section wins**. Each item says what changed and who it affects.
+
+1. **Regular pipeline** (Member 5): forwarding **must** be implemented; **all FP units are pipelined,
+   including DIV.D**; assume structural hazard detection hardware. Output: a stage-by-stage timing
+   table like **Tutorial 2, Exercises 1 and 2**, plus the register files, cache and memory.
+   See "Regular pipeline mode" below for the exact rules.
+2. **Address clashes** (Member 3): must be handled exactly as in **Lecture 13, Part 2, Slide 25**.
+   Check our rule (below) against that slide before coding step 4, and fix this file if it differs.
+3. **Two memory operations at once** (Member 3): when there is no address clash, two loads/stores can
+   execute in the same cycle, and we may assume they always access **different cache blocks**.
+   So each buffer executes independently; never serialize memory accesses.
+4. **Integer operations and branches** are handled by Tomasulo's **integer reservation stations**.
+   Our B stations count as integer stations: label them "Integer (branch)" in the GUI and say so in the
+   report. (Open question for the TA: does the regular pipeline need integer ops and branches at all?
+   Until answered, support them; see the pipeline rules.)
+5. **Cache starts empty** at the start of the evaluation (already our rule).
+6. **Mode switching** (Member 4): the user can switch between Tomasulo and the regular pipeline during
+   the evaluation, but **only one runs at a time**. Switching mode resets the run (cycle 0, fresh state).
+7. **Branch prediction** (Member 5): a 2-bit counter, **initial state 11 (strongly taken)**, updated
+   with the standard 2-bit state diagram. Tests use **one branch** with an integer instruction before it
+   for the loop index, so one counter is enough (no pattern history table needed).
+8. **Cache write policy:** free choice, but we must justify it (we use write-back + write-allocate).
+9. **Single precision (.S) is not required**; double precision is enough. The .S opcodes already in
+   `core/instruction.py` / `core/config.py` may stay, but **do not spend time on them** and do not
+   write tests for them.
+10. **Load/store time on a miss** includes both the cache hit latency and the miss penalty
+    (our formula below already does this).
+11. **Register preload:** the user must be able to preload integer and FP registers (already planned).
+12. **Memory initialization and display** (Members 3 and 4): memory is byte-addressable and at startup
+    the first 80 bytes hold these 10 doubles, 8 bytes each (IEEE 754, big-endian like the rest of our
+    memory): addresses 0-7 = 4.0, 8-15 = 2.0, 16-23 = 3.0, 24-31 = 6.0, 32-39 = 5.0, 40-47 = 10.0,
+    48-55 = 7.0, 56-63 = 8.0, 64-71 = 9.0, 72-79 = 9.0. The evaluators will check the **bytes** after
+    initialization and after a store (all 8 bytes must change correctly). **Memory shows the binary
+    bytes; the FP register file shows decimal values** (e.g. 4.00 after loading address 0).
 
 ## Rules for writing code (for humans and for Claude)
 
@@ -96,26 +136,51 @@ comments (`;` or `//`) ignored.
   lowest address. Floats use IEEE 754 (`struct` formats `>f` 4 bytes, `>d` 8 bytes).
   LW/SW/L.S/S.S access 4 bytes, LD/SD/L.D/S.D access 8 bytes. LW sign-extends to 64 bits.
 - Effective address = offset + base register.
-- Cache: fully associative, starts empty, LRU replacement, write-back with write-allocate.
+- At startup memory holds the 10 doubles of clarification 12 at addresses 0-79 (before
+  `config.memory_preload` is applied on top).
+- Cache: fully associative, starts empty, LRU replacement, write-back with write-allocate
+  (our choice; justify it in the report: fewer memory writes in loops).
+- Two loads/stores may access the cache in the same cycle when they do not clash (clarification 3).
   block number = address // block_size. A hit means the block is in the cache.
   An access spanning two blocks counts as two block accesses (times added).
 - **Load/store time** = its own latency (address calculation) + cache time
   (hit latency on a hit; hit latency + miss penalty on a miss), for each block touched.
-- **Address clashes (Lecture 13, slides 32-34):** the address is computed **at issue**, in program
+- **Address clashes (must match Lecture 13 Part 2, slide 25, clarification 2; Member 3 verifies):** the address is computed **at issue**, in program
   order, so the base register must be ready at issue (otherwise the load/store stalls at the head of
   the queue). A load is not issued while an earlier unfinished **store** has the same address. A store
   is not issued while an earlier unfinished **load or store** has the same address. Both stall.
 
-**Branches:** 2-bit predictor per branch address (a prediction changes only after two misses in a
-row, Lecture 3), starting state agreed by the team (default: weakly not taken). Instructions after a
-branch are issued on the predicted path but **do not start executing until the branch resolves** (no
-speculation). The branch resolves in its write-result step (exec_end + 1). On a misprediction: call
+**Branches:** 2-bit predictor (a prediction changes only after two misses in a row, Lecture 3),
+**starting state 11 = strongly taken** (clarification 7). One counter is enough because tests have one
+branch; keeping a dict keyed by branch index is fine too, as long as every new entry starts at 11. Instructions after a
+branch are issued on the predicted path and **may execute**, but **may not write their result (CDB,
+registers or memory) until the branch resolves** (TA's ruling, 8 Dec; still no speculation: nothing is
+written before the branch resolves). The CDB checks `branch.can_execute(record)` before writing;
+store buffers check it before writing to memory. The branch resolves in its write-result step (exec_end + 1). On a misprediction: call
 `engine.flush(branch_issue_no)`, restore the register status checkpoint taken when the branch issued,
 and redirect the issue unit to the correct instruction.
 
-**Regular pipeline mode** (Lecture 3): IF ID EX MEM WB in order, FP ops repeat EX for their latency,
-the divider is not pipelined, RAW stalls in ID with forwarding. Output is a stall table like Lecture 3
-slide 85. It is a separate simulator (`core/pipeline.py`) and does not use Tomasulo components.
+**Regular pipeline mode** (clarification 1 + Tutorial 2 solutions; replaces the old Lecture 3 rules):
+- Stages IF ID EX MEM WB, in order, one instruction fetched per cycle. Integer ops use one EX cycle.
+- FP ops use **pipelined** units with one stage per latency cycle: `A1..An` (ADD.D/SUB.D),
+  `M1..Mn` (MUL.D), `D1..Dn` (**DIV.D is pipelined too**), then MEM, WB (Tutorial 2, Exercise 2).
+- **Full forwarding.** Stalls (shown as `s` in the table, Tutorial 2 style):
+  - load → next instruction using the loaded value: 1 stall (value ready after MEM);
+  - ALU → ALU or ALU → store value: 0 stalls;
+  - ALU result → branch: 1 stall (the branch needs its operands in ID);
+  - FP result → user: wait until the last FP stage ends, then forward.
+  A stalled instruction repeats its stage as `s` and everything behind it stalls too.
+- **Structural hazards (detection hardware assumed):** only one instruction in MEM and one in WB per
+  cycle; on a conflict the **oldest goes first** and the younger stalls in ID (same rule as our CDB).
+  This also keeps writes to the same register in order (WAW, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2).
+- **MEM time for loads/stores** = the same cache time as in Tomasulo (hit latency, + miss penalty on a
+  miss), using the real cache, so the cache panel works in this mode too.
+- **Branches:** outcome known at the end of ID (Tutorial 2, Exercise 1C/1D), predicted with the same
+  2-bit counter (starts at 11). Correct prediction: no penalty. Misprediction: the wrongly fetched
+  instruction shows `F s s s s` and never completes; the correct one is fetched next cycle.
+- Output: the stage table (instruction rows, cycle columns), **plus the register files, cache and
+  memory** for the current cycle. So `core/pipeline.py` **uses** `RegisterFiles`, `Memory` and `Cache`
+  (not stations, buffers or the CDB) and must produce snapshots for Previous/Next like the engine.
 
 ## Shared code you will use (already written)
 
@@ -181,8 +246,9 @@ slide 85. It is a separate simulator (`core/pipeline.py`) and does not use Tomas
   `ready_results(cycle)`, `release(tag, cycle)`.
 - **branch** (M5): `has_free(cycle)`, `predict(index) -> bool` (True = taken),
   `accept(record, vj, vk, qj, qk, predicted_taken, checkpoint_id, cycle) -> tag`,
-  `can_execute(record) -> bool` (False while an older branch is unresolved; stations and buffers must
-  check this before starting execution).
+  `can_execute(record) -> bool` (False while an older branch is unresolved; the name is kept, but it now
+  means "may WRITE": the CDB checks it before broadcasting and store buffers before writing memory;
+  execution itself is not blocked).
 - **cdb** (M2): in `write_result`, collects `ready_results(cycle)` from `stations` and `load_store`,
   broadcasts the oldest with `engine.broadcast(tag, value)`, sets `record.write_cycle = cycle`, and
   calls `release(tag, cycle)` on its owner.
@@ -233,7 +299,7 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    store the arrival cycle.
    *Test:* station waiting on `L1` gets the value; others ignore it.
 3. **Execution:** in `execute(cycle)` start an entry when both Q are empty, `arrival < cycle`,
-   `record.issue_cycle < cycle`, and `branch.can_execute(record)`; set `exec_start`,
+   `record.issue_cycle < cycle` (an unresolved branch does NOT block execution); set `exec_start`,
    `remaining = latency`; count down; at 0 set `exec_end` and compute the value
    (FP: + - * /, `.S` rounded to 32-bit; integer: `wrap_int`; divide by zero gives `inf`/`nan`, never crashes).
    *Test:* reproduce Lecture 11-12 Example 1 timings (MUL.D 6…15, write 16) using fake loads.
@@ -248,9 +314,11 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
 
 ## Member 3: load/store buffers, address clashes, memory
 
-1. **Memory** (`core/memory.py`, `Memory(Component)`): `bytearray(config.memory_size)` loaded from
-   `config.memory_preload`; `read_bytes`, `write_bytes`, range checks.
-   *Test:* write then read 4 bytes; out of range raises `ValueError`.
+1. **Memory** (`core/memory.py`, `Memory(Component)`): `bytearray(config.memory_size)`, first the 10
+   default doubles at 0-79 (clarification 12), then `config.memory_preload` on top; `read_bytes`,
+   `write_bytes`, range checks.
+   *Test:* bytes 0-7 equal `struct.pack(">d", 4.0)` (`40 10 00 00 00 00 00 00`), bytes 72-79 hold 9.0;
+   write then read 4 bytes; out of range raises `ValueError`.
 2. **Value conversion:** `value_to_bytes` / `bytes_to_value` / `store_value`, big-endian, LW
    sign-extended, LD 64-bit signed, L.S/L.D IEEE 754.
    *Test:* 10000 as LW → `00 00 27 10`; -1 as LW → `FF FF FF FF` → -1; 2.5 as L.D round-trips.
@@ -260,15 +328,20 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
 4. **Address clashes:** `can_issue(instruction, address, cycle)`: free buffer of the right kind AND no
    unfinished older clash (load vs stores; store vs loads and stores), comparing the **byte ranges**
    each access touches. The issue unit stalls when it returns False.
-   *Test:* Lecture 13 slides 26-34 cases (LD 10(R1), SD 12(R2), ... with R1=10, R2=8, R3=6, R4=4).
-5. **Execution:** start when ready (as in Member 2 step 3, including `branch.can_execute`): call
+   *Test:* the Lecture 13 Part 2 slide 25 case first (clarification 2), then the slides 26-34 cases
+   (LD 10(R1), SD 12(R2), ... with R1=10, R2=8, R3=6, R4=4). Also: two non-clashing loads execute in
+   the same cycles (clarification 3).
+5. **Execution:** start when ready (as in Member 2 step 3; loads execute behind an unresolved branch,
+   the CDB holds back their write; a **store** must not write memory while `branch.can_execute` is False): call
    `cache.access` at start, `remaining = latency_of(op) + cache_cycles`; loads keep the read data and
    convert it with `bytes_to_value`; stores write in `write_result` the cycle after `exec_end` (no CDB),
    then free. Implement `ready_results` / `release` for loads (freed from `cycle + 1`), and `flush`.
    *Test:* with a fake cache returning hit/miss, a miss load takes latency + hit + penalty cycles.
 6. **Panels:** `gui/panels/buffers_panel.py` (load and store buffer tables) and
-   `gui/panels/memory_window.py` (separate window: address, bytes in hex, value; preload a typed value
-   at an address before the run using `store_value`). Document the addressing strategy for the report.
+   `gui/panels/memory_window.py` (separate window: address, **bytes in hex/binary**, and the decoded
+   value; preload a typed value at an address before the run using `store_value`). It must also work in
+   regular pipeline mode. *Test:* after S.D of 6.0 to address 16, all 8 bytes 16-23 equal
+   `struct.pack(">d", 6.0)`. Document the addressing strategy for the report.
 
 ## Member 4: main window (shared), cache, register files
 
@@ -276,7 +349,9 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    `render(snapshot)`; main window with top bar (Load program, Config, Previous, Next, Run to end, Reset,
    cycle counter, Tomasulo/regular mode switch) and the fixed panel grid from the plan (all panels
    visible at once). Buttons call `engine.previous/next/run/reset` and then `render(engine.current())` on
-   every panel. Use empty placeholder panels until members deliver theirs.
+   every panel. Use empty placeholder panels until members deliver theirs. **Switching mode resets the
+   run** and only one simulator (Tomasulo engine or regular pipeline) is active (clarification 6);
+   registers, cache and memory panels are shown in both modes.
    *Test:* window opens; with a fake engine, Next/Previous change the cycle counter.
 2. **Register files** (`core/registers.py`, `RegisterFiles(Component)`): R0-R31 and F0-F31 with value and
    Qi, preloaded from `config.int_registers` / `config.fp_registers`; `read`, `set_qi`, `write`
@@ -290,7 +365,8 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    hit latency + penalty, fill the block from memory, evict LRU (write back if dirty).
    *Test:* the brief's loop addresses 0, 8, 16, 24 with block size 16 give miss, hit, miss, hit;
    an access at 12 with size 8 touches two blocks.
-5. **Panels:** `gui/panels/registers_panel.py` (two tables: register, value, Qi; editable before the run)
+5. **Panels:** `gui/panels/registers_panel.py` (two tables: register, value, Qi; editable before the run;
+   **FP values shown as decimals**, e.g. 4.00, never as bits)
    and `gui/panels/cache_panel.py` (slots table plus hit/miss counters).
 
 ## Member 5: config dialog (shared), branches, regular pipeline
@@ -299,19 +375,26 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    station sizes per kind, cache size, block size, hit latency, miss penalty) with defaults filled in;
    on OK run `config.validate()` and show the errors instead of closing.
    *Test:* invalid cache size shows the error; valid input returns a Config.
-2. **Predictor** (`core/branch.py`): 2-bit counter per branch index (states 0-3: strongly not taken,
-   weakly not taken, weakly taken, strongly taken); `predict(index)`, `update(index, taken)`.
-   *Test:* from weakly not taken, the outcome sequence T, T, N gives predictions N, T, T.
+2. **Predictor** (`core/branch.py`): 2-bit counter (states 0-3: strongly not taken, weakly not taken,
+   weakly taken, strongly taken), **starting at 3 = binary 11** (clarification 7); `predict(index)`,
+   `update(index, taken)`.
+   *Test:* from 11, outcomes T, T, N, N give predictions T, T, T, T and end in state 01 (weakly not
+   taken); the brief's loop (4 iterations) mispredicts only on the exit.
 3. **Branch unit** (`BranchUnit(Component)`): B stations; `has_free`, `accept`, `on_cdb` for operands;
    execute like an integer station (compare src1 with src2, or with 0 for BEQZ/BNEZ);
-   `can_execute(record)` = no unresolved branch older than `record`.
-   *Test:* an instruction issued after an unresolved branch cannot start.
+   `can_execute(record)` = no unresolved branch older than `record` (used before WRITING, not executing).
+   *Test:* an instruction issued after an unresolved branch executes but is not written until it resolves.
 4. **Resolve and flush:** in `write_result` (the cycle after `exec_end`), compare the outcome with the
    prediction, `update` the predictor; if wrong: `engine.flush(record.issue_no)`,
    `registers.restore(checkpoint)`, `issue.redirect(correct_index)`; else `drop_checkpoint`. Free the station.
    *Test:* the brief's loop exit mispredicts once and flushes the wrongly issued instructions.
-5. **Regular pipeline** (`core/pipeline.py`): `simulate_pipeline(program, config) -> table` producing per
-   instruction the stage in each cycle (IF ID EX/A1../M1.. MEM WB, "Stall"), following Lecture 3.
-   *Test:* reproduce the Lecture 3 slide 85 table (L.D, MUL.D, ADD.D, S.D, latencies 7 and 4).
+5. **Regular pipeline** (`core/pipeline.py`): follows "Regular pipeline mode" above (forwarding,
+   pipelined FP incl. DIV.D, one MEM/WB per cycle with oldest first, branches resolved in ID with the
+   2-bit counter). Produces per instruction the stage in each cycle (IF ID EX/A1../M1../D1.. MEM WB, `s`)
+   and a snapshot per cycle including registers, cache and memory.
+   *Tests:* reproduce **Tutorial 2 Exercise 1C/1D** (load-use and ALU→branch stalls, one wrong fetch on
+   a mispredict) and **Exercise 2** (MUL.D/ADD.D/L.D with latencies 7 and 4; the WB conflict in cycle 11
+   is resolved oldest first).
 6. **Panels:** `gui/panels/predictor_panel.py` (branch, state, prediction, outcome, flush log) and
-   `gui/panels/pipeline_window.py` (stall table + total cycles Tomasulo vs pipeline).
+   `gui/panels/pipeline_window.py` (Tutorial 2 style stage table with `s` stalls + total cycles
+   Tomasulo vs pipeline).
