@@ -20,6 +20,8 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         self.title = tk.Label(self, text="Regular pipeline", anchor="w", fg=ACCENT,
                               font=("Segoe UI", 12, "bold"))  # Cycle and stall count line
         self.title.pack(fill="x", padx=4, pady=(4, 2))
+        self.totals = tk.Label(self, text="", anchor="w", font=("Consolas", 11, "bold"))  # Tomasulo vs pipeline
+        self.totals.pack(fill="x", padx=4, pady=(0, 2))
         self.stage_table = self._make_stage_table()  # Top: instruction rows, cycle columns
         bottom = tk.Frame(self)  # Bottom: registers, cache and memory side by side
         bottom.pack(fill="both", expand=True)
@@ -60,6 +62,11 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         down.pack(side="right", fill="y")
         table.pack(side="left", fill="both", expand=True)
         return table
+
+    def show_totals(self, tomasulo, pipeline):  # Total cycles of the last finished run of each mode (None = not run)
+        def text(cycles):
+            return "not run yet" if cycles is None else f"{cycles} cycles"
+        self.totals.config(text=f"Total cycles   Tomasulo: {text(tomasulo)}   |   Regular pipeline: {text(pipeline)}")
 
     # ---------- drawing one snapshot ----------
     def render(self, snapshot):  # Called by the main window after every Next/Previous/Run/Reset

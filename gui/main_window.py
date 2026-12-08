@@ -4,8 +4,10 @@
 import tkinter as tk  # Python's built-in GUI library
 from tkinter import filedialog, messagebox  # File picker and pop-up messages
 
+from core.config import Config  # Settings used before any program is loaded
 from core.engine import Engine  # Rebuilds a fresh Tomasulo run when switching back
 from core.pipeline import make_pipeline_engine  # Member 5: regular pipeline engine
+from gui.config_dialog import ask_config  # Member 5: the Config button's dialog
 from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
 from gui.panels.cache_panel import CachePanel  # Member 4
 from gui.panels.registers_panel import RegistersPanel  # Member 4
@@ -33,6 +35,8 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.on_load = None  # Function(text) -> Engine, given by main.py once the parser exists
         self.mode = tk.StringVar(value="tomasulo")  # Which simulator is shown (clarification 6)
         self.memory_window = None  # Member 3's memory window, created by the Memory button
+        self.settings = Config()  # Config chosen with the Config button before a program is loaded
+        self.totals = {"tomasulo": None, "pipeline": None}  # Cycles of the last finished run in each mode
         self._make_top_bar()  # Buttons, cycle counter, mode switch
         self.panels = self._make_grid()  # Every panel, in its fixed slot
         self.pipeline_panel = PipelineWindow(self)  # Shown instead of the grid in regular mode
@@ -109,6 +113,9 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.cycle_label.config(text=text)
         in_pipeline = "pipeline" in snapshot["components"]  # Regular pipeline engine (Member 5)
         self._show_view(in_pipeline)  # Pipeline view or the Tomasulo grid
+        if snapshot["finished"]:  # Remember this mode's total cycles for the comparison
+            self.totals["pipeline" if in_pipeline else "tomasulo"] = snapshot["cycle"]
+        self.pipeline_panel.show_totals(self.totals["tomasulo"], self.totals["pipeline"])
         for panel in [self.pipeline_panel] if in_pipeline else self.panels:  # Only the visible panels draw
             panel.render(snapshot)
         if self._memory_window_open():  # The separate memory window follows the same cycle
@@ -173,7 +180,9 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         with open(path, encoding="utf-8") as file:  # Read the whole program text
             text = file.read()
         try:
-            self.set_engine(self.on_load(text))  # Parse + build; shows cycle 0
+            engine = self.on_load(text)  # Parse + build
+            self._clear_totals()  # A new program: old totals do not apply
+            self.set_engine(engine)  # Shows cycle 0
         except ValueError as error:  # Parser errors, e.g. "Line 5: unknown opcode FOO"
             messagebox.showerror("Program error", str(error))
 
@@ -187,11 +196,22 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             self.engine.config.int_registers[name] = int(text)
         else:  # FP register: float value
             self.engine.config.fp_registers[name] = float(text)
+        self._clear_totals()  # Other values can change the run (e.g. loop counts)
         self.engine.reset()  # Rebuilds the register file with the new preload
         self.refresh()  # Show the new value
 
-    def open_config(self):  # The config dialog belongs to Member 5
-        messagebox.showinfo("Not ready yet", "The configuration dialog comes from Member 5.")
+    def open_config(self):  # Config button: latencies, station sizes and cache settings (Member 5)
+        base = self.engine.config if self.engine is not None else self.settings  # Settings in use now
+        config = ask_config(self, base)  # None if the user pressed Cancel
+        if config is None:
+            return
+        self.settings = config  # Also kept for the next program loaded
+        self._clear_totals()  # Old totals were measured with other settings
+        if self.engine is not None:  # Restart the loaded program with the new settings, at cycle 0
+            self.set_engine(Engine(config, self.engine.program, self.engine.build_components))
+
+    def _clear_totals(self):  # Forget both modes' totals (program, settings or preload changed)
+        self.totals = {"tomasulo": None, "pipeline": None}
 
     def change_mode(self):  # Clarification 6: switching mode resets the run; only one simulator runs
         if self.engine is None:  # A mode needs a loaded program
