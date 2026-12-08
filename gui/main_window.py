@@ -7,6 +7,8 @@ from tkinter import filedialog, messagebox  # File picker and pop-up messages
 from core.engine import Engine  # Rebuilds a fresh Tomasulo run when switching back
 from core.pipeline import make_pipeline_engine  # Member 5: regular pipeline engine
 from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
+from gui.panels.cache_panel import CachePanel  # Member 4
+from gui.panels.registers_panel import RegistersPanel  # Member 4
 from gui.panels.stations_panel import StationsPanel  # Member 2
 from gui.panels.buffers_panel import BuffersPanel  # Member 3
 from gui.panels.memory_window import MemoryWindow  # Member 3 (separate window, opened with the Memory button)
@@ -72,16 +74,22 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         for row, column, title, owner in SLOTS:
             box = tk.LabelFrame(grid, text=title, fg=ACCENT, padx=4, pady=4)  # Pink title above the slot
             box.grid(row=row, column=column, sticky="nsew", padx=4, pady=4)  # Fill the cell
-            panel = self._make_panel(box, owner)  # The real panel, or a placeholder
+            panel = self._make_panel(box, owner, title)  # The real panel, or a placeholder
             panel.pack(fill="both", expand=True)
             panels.append(panel)
         return panels
 
-    def _make_panel(self, box, owner):  # Real panels as members deliver them
+    def _make_panel(self, box, owner, title):  # Real panels as members deliver them
         if owner == "Member 2":
             return StationsPanel(box)  # Reservation stations and the CDB line
         if owner == "Member 3":
             return BuffersPanel(box)  # Load and store buffers
+        if title == "Register files":  # Member 4 owns two slots, so the title picks the panel
+            panel = RegistersPanel(box)  # R0-R31 and F0-F31
+            panel.on_edit = self.preload_register  # Edits before the run go to the config
+            return panel
+        if title == "Cache":  # Cache slots and hit/miss counters
+            return CachePanel(box)
         return PlaceholderPanel(box, "Coming soon (" + owner + ")")  # Not delivered yet
 
     # ---------- what the buttons do ----------
@@ -167,6 +175,19 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             self.set_engine(self.on_load(text))  # Parse + build; shows cycle 0
         except ValueError as error:  # Parser errors, e.g. "Line 5: unknown opcode FOO"
             messagebox.showerror("Program error", str(error))
+
+    def preload_register(self, name, text):  # Clarification 11: the user preloads a register before the run
+        if self.engine is None:  # Nothing to preload into yet
+            return
+        if self.engine.cycle != 0:  # Only before the run (Reset first to change a preload)
+            messagebox.showinfo("Run already started", "Press Reset, then edit the register.")
+            return
+        if name.startswith("R"):  # Integer register: int value
+            self.engine.config.int_registers[name] = int(text)
+        else:  # FP register: float value
+            self.engine.config.fp_registers[name] = float(text)
+        self.engine.reset()  # Rebuilds the register file with the new preload
+        self.refresh()  # Show the new value
 
     def open_config(self):  # The config dialog belongs to Member 5
         messagebox.showinfo("Not ready yet", "The configuration dialog comes from Member 5.")
