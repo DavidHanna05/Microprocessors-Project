@@ -190,9 +190,11 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         row.cache_result = results  # e.g. [(0, "miss")]
         return self.engine.get("memory").bytes_to_value(data, "L.D"), cache_cycles  # 8 bytes -> double
 
-    def _cache_store(self, row):  # Same cache call, writing the 8 bytes of the value
+    def _cache_store(self, row):  # Member 4's cache: access() = timed, counted (write-allocate); write() = the real write
+        cache = self.engine.get("cache")
+        _, cache_cycles, results = cache.access(row.address, DOUBLE_SIZE, False)  # Hit/miss and time of the store
         data = self.engine.get("memory").value_to_bytes(row.value, "S.D")  # double -> 8 bytes (IEEE 754)
-        _, cache_cycles, results = self.engine.get("cache").access(row.address, DOUBLE_SIZE, True, data)
+        cache.write(row.address, data)  # Cache and memory both change (write-through)
         row.cache_result = results
         return cache_cycles
 

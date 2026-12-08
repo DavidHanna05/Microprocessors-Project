@@ -37,20 +37,20 @@ class FakeCache(Component):  # TODO(Member 4): replace with core.cache.Cache whe
         self.blocks = set()
         self.accesses = []  # (address, is_write, results) for every call, to check it is called once
 
-    def access(self, addr, size, is_write, data=None):  # Agreed interface from CLAUDE.md
+    def access(self, addr, size, is_write=False, data=None):  # Same as Member 4's Cache.access: timed and counted
+        assert not is_write, "stores must call access() then write(), like Member 4's cache"
         config = self.engine.config
-        memory = self.engine.get("memory")
         results, cycles = [], 0
         for block in range(addr // config.block_size, (addr + size - 1) // config.block_size + 1):
             hit = block in self.blocks
             cycles += config.cache_hit_latency + (0 if hit else config.cache_miss_penalty)
             results.append((block, "hit" if hit else "miss"))
             self.blocks.add(block)
-        self.accesses.append((addr, is_write, results))
-        if is_write:
-            memory.write_bytes(addr, data)
-            return None, cycles, results
-        return memory.read_bytes(addr, size), cycles, results
+        self.accesses.append((addr, results))
+        return self.engine.get("memory").read_bytes(addr, size), cycles, results
+
+    def write(self, addr, data):  # Same as Member 4's Cache.write: the real write, not counted (write-through)
+        self.engine.get("memory").write_bytes(addr, data)
 
     def snapshot(self):
         return {"blocks": sorted(self.blocks)}
@@ -165,6 +165,13 @@ class TestCache(unittest.TestCase):
         self.assertEqual(stages(engine, 1).count("MEM"), 1)  # Same block: hit
         self.assertEqual(stages(engine, 1), ["IF", "ID", "EX"] + ["s"] * 10 + ["MEM", "WB"])  # Frozen meanwhile
         self.assertEqual(len(engine.get("cache").accesses), 2)  # Each load calls the cache exactly once
+
+    def test_store_miss_takes_full_cache_time(self):  # Stores are timed and counted too, then really written
+        program = [ins(0, "S.D", None, "R1", "F2", 16)]
+        engine = run(program, fp_registers={"F2": 6.0}, cache_hit_latency=1, cache_miss_penalty=10)
+        self.assertEqual(stages(engine, 0).count("MEM"), 1 + 10)  # Miss: hit latency + penalty
+        self.assertEqual(engine.get("cache").accesses, [(16, [(1, "miss")])])  # One counted access, block 1
+        self.assertEqual(engine.get("memory").read_bytes(16, 8), struct.pack(">d", 6.0))  # All 8 bytes written
 
     def test_hit_latency_above_one(self):
         program = [ins(0, "L.D", "F0", "R1", immediate=0)]
