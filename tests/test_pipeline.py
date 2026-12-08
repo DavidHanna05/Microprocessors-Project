@@ -229,5 +229,67 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(engine.current()["components"]["pipeline"]["rows"][0]["cells"].get(last), None)
 
 
+class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winter 2026), Exercise 2
+    # Program in the tutorial: MUL.D F0,F4,F6 / ... / ... / ADD.D F2,F4,F6 / ... / ... / L.D F2,0(R2)
+    # ASSUMPTION: each "..." is an independent integer instruction. Regular mode does not run integer ops
+    # (TA's ruling), so the "..." lines are left out and only the three FP/memory instructions run.
+    # Latencies from the exercise: MUL.D 7, ADD.D 4. The tutorial has no cache, so MEM takes 1 cycle
+    # (hit latency 1, miss penalty 0).
+    # The printed solution does not resolve its cycle-11 WB conflict (it shows all three in WB in cycle 11
+    # and says "cycle 11 is a problem"). Our rule: the oldest goes first, the younger stalls in ID.
+
+    PROGRAM = [ins(0, "MUL.D", "F0", "F4", "F6"),  # MUL.D F0,F4,F6
+               ins(1, "ADD.D", "F2", "F4", "F6"),  # ADD.D F2,F4,F6
+               ins(2, "L.D", "F2", "R2", immediate=0)]  # L.D F2,0(R2)
+
+    # Derived by hand from the team rules (NOT copied from the printed solution):
+    # MUL.D: no hazards. ADD.D: independent, fetched next cycle. L.D F2: writes F2 like the older ADD.D,
+    # so its MEM must come after ADD.D's MEM (cycle 8) -> waits in ID for cycles 5, 6, 7 (WAW).
+    DERIVED = {
+        0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
+        1: {2: "IF", 3: "ID", 4: "A1", 5: "A2", 6: "A3", 7: "A4", 8: "MEM", 9: "WB"},
+        2: {3: "IF", 4: "ID", 5: "s", 6: "s", 7: "s", 8: "EX", 9: "MEM", 10: "WB"},
+    }
+
+    # The printed solution's rows for the same three instructions, only for the comparison below
+    PRINTED = {
+        0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
+        1: {4: "IF", 5: "ID", 6: "A1", 7: "A2", 8: "A3", 9: "A4", 10: "MEM", 11: "WB"},
+        2: {7: "IF", 8: "ID", 9: "EX", 10: "MEM", 11: "WB"},
+    }
+
+    # Every cell where our table differs from the printed one: (row, cycle, ours, printed); "" = empty.
+    # Cause: the four "..." lines are gone, so ADD.D is fetched 2 cycles earlier and L.D 4 cycles earlier;
+    # L.D then waits 3 cycles in ID for the WAW rule. MUL.D is identical.
+    DIFFERENCES = [
+        (1, 2, "IF", ""), (1, 3, "ID", ""), (1, 4, "A1", "IF"), (1, 5, "A2", "ID"), (1, 6, "A3", "A1"),
+        (1, 7, "A4", "A2"), (1, 8, "MEM", "A3"), (1, 9, "WB", "A4"), (1, 10, "", "MEM"), (1, 11, "", "WB"),
+        (2, 3, "IF", ""), (2, 4, "ID", ""), (2, 5, "s", ""), (2, 6, "s", ""), (2, 7, "s", "IF"),
+        (2, 8, "EX", "ID"), (2, 9, "MEM", "EX"), (2, 10, "WB", "MEM"), (2, 11, "", "WB"),
+    ]
+
+    def setUp(self):
+        self.engine = run(self.PROGRAM, {"MUL.D": 7, "ADD.D": 4, "L.D": 1},
+                          cache_hit_latency=1, cache_miss_penalty=0)
+        self.rows = self.engine.current()["components"]["pipeline"]["rows"]
+
+    def test_simulator_matches_derived_table(self):
+        for row, expected in self.DERIVED.items():
+            self.assertEqual(self.rows[row]["cells"], expected, f"row {row}")
+
+    def test_differences_from_printed_solution_are_exactly_these(self):
+        found = []
+        for row in self.PRINTED:
+            ours, printed = self.rows[row]["cells"], self.PRINTED[row]
+            for cycle in sorted(set(ours) | set(printed)):
+                if ours.get(cycle, "") != printed.get(cycle, ""):
+                    found.append((row, cycle, ours.get(cycle, ""), printed.get(cycle, "")))
+        self.assertEqual(found, self.DIFFERENCES)
+
+    def test_one_write_back_per_cycle(self):  # The cycle-11 problem of the printed table cannot happen
+        wb_cycles = [c for row in self.rows for c, s in row["cells"].items() if s == "WB"]
+        self.assertEqual(sorted(wb_cycles), [9, 10, 11])
+
+
 if __name__ == "__main__":
     unittest.main()
