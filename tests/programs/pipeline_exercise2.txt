@@ -1,0 +1,5 @@
+; Tutorial 2, Exercise 2 without the integer "..." lines (regular mode runs no integer ops).
+; In Config set MUL.D = 7, ADD.D = 4 and miss penalty = 0 (the tutorial has no cache).
+MUL.D F0, F4, F6
+ADD.D F2, F4, F6
+L.D F2, 0(R2)      ; writes F2 like ADD.D: waits in ID so the writes stay in order (WAW)

@@ -223,6 +223,9 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             if self.mode.get() == "pipeline":  # Regular pipeline is Member 5's core/pipeline.py
                 self.tomasulo_build = self.engine.build_components  # Remember how to rebuild Tomasulo later
                 self.set_engine(make_pipeline_engine(config, program))  # New engine = fresh run at cycle 0
+            elif getattr(self, "tomasulo_build", None) is None:  # Started in regular mode: no Tomasulo run known
+                messagebox.showinfo("No Tomasulo run", "Load the program in Tomasulo mode first.")
+                self.mode.set("pipeline")  # Stay in regular mode
             else:
                 self.set_engine(Engine(config, program, self.tomasulo_build))  # Fresh Tomasulo run at cycle 0
         except (ValueError, ImportError) as error:  # e.g. DADDI/BNE are refused in regular mode
