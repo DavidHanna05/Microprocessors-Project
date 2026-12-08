@@ -4,6 +4,8 @@
 import tkinter as tk  # Python's built-in GUI library
 from tkinter import filedialog, messagebox  # File picker and pop-up messages
 
+from core.engine import Engine  # Rebuilds a fresh Tomasulo run when switching back
+from core.pipeline import make_pipeline_engine  # Member 5: regular pipeline engine
 from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
 from gui.panels.stations_panel import StationsPanel  # Member 2
 from gui.panels.buffers_panel import BuffersPanel  # Member 3
@@ -158,9 +160,17 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         messagebox.showinfo("Not ready yet", "The configuration dialog comes from Member 5.")
 
     def change_mode(self):  # Clarification 6: switching mode resets the run; only one simulator runs
-        if self.mode.get() == "pipeline":  # Regular pipeline is Member 5's core/pipeline.py
-            messagebox.showinfo("Not ready yet", "Regular pipeline mode comes from Member 5.")
-            self.mode.set("tomasulo")  # Stay in Tomasulo mode for now
+        if self.engine is None:  # A mode needs a loaded program
+            messagebox.showinfo("No program", "Load a program first.")
+            self.mode.set("tomasulo")  # Back to the default mode
             return
-        if self.engine is not None:
-            self.reset()  # Fresh run in the chosen mode
+        config, program = self.engine.config, self.engine.program  # Same program and settings in both modes
+        try:
+            if self.mode.get() == "pipeline":  # Regular pipeline is Member 5's core/pipeline.py
+                self.tomasulo_build = self.engine.build_components  # Remember how to rebuild Tomasulo later
+                self.set_engine(make_pipeline_engine(config, program))  # New engine = fresh run at cycle 0
+            else:
+                self.set_engine(Engine(config, program, self.tomasulo_build))  # Fresh Tomasulo run at cycle 0
+        except (ValueError, ImportError) as error:  # e.g. DADDI/BNE are refused in regular mode
+            messagebox.showerror("Cannot switch mode", str(error))
+            self.mode.set("tomasulo")  # Stay in Tomasulo mode with the old run
