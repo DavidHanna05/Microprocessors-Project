@@ -10,6 +10,7 @@ from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, ap
 from gui.panels.stations_panel import StationsPanel  # Member 2
 from gui.panels.buffers_panel import BuffersPanel  # Member 3
 from gui.panels.memory_window import MemoryWindow  # Member 3 (separate window, opened with the Memory button)
+from gui.panels.pipeline_window import PipelineWindow  # Member 5 (regular mode view)
 
 # The fixed panel grid: (row, column, title, owner). All panels are visible at once.
 SLOTS = [(0, 0, "Program & instruction status", "Member 1"),
@@ -32,6 +33,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.memory_window = None  # Member 3's memory window, created by the Memory button
         self._make_top_bar()  # Buttons, cycle counter, mode switch
         self.panels = self._make_grid()  # Every panel, in its fixed slot
+        self.pipeline_panel = PipelineWindow(self)  # Shown instead of the grid in regular mode
 
     # ---------- building the window ----------
 
@@ -62,7 +64,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             radio.pack(side="right", padx=4)  # Packed from the right edge
 
     def _make_grid(self):  # Places one panel per slot; returns the list of panels to render
-        grid = tk.Frame(self, bg=BACKGROUND)  # Holds all panels
+        grid = self.grid_frame = tk.Frame(self, bg=BACKGROUND)  # Holds all panels (kept to hide it in regular mode)
         grid.pack(fill="both", expand=True, padx=8, pady=(0, 8))  # Takes the rest of the window
         for column in range(2):  # Both columns share the extra width equally
             grid.columnconfigure(column, weight=1)
@@ -96,10 +98,20 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         if snapshot["finished"]:  # Every component is idle
             text = text + "  (finished)"
         self.cycle_label.config(text=text)
-        for panel in self.panels:  # Every panel draws its own part of the snapshot
+        in_pipeline = "pipeline" in snapshot["components"]  # Regular pipeline engine (Member 5)
+        self._show_view(in_pipeline)  # Pipeline view or the Tomasulo grid
+        for panel in [self.pipeline_panel] if in_pipeline else self.panels:  # Only the visible panels draw
             panel.render(snapshot)
         if self._memory_window_open():  # The separate memory window follows the same cycle
             self.memory_window.render(snapshot)
+
+    def _show_view(self, in_pipeline):  # Regular mode shows the pipeline panel in place of the grid
+        if in_pipeline:
+            self.grid_frame.pack_forget()  # Hide the Tomasulo panels
+            self.pipeline_panel.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        else:
+            self.pipeline_panel.pack_forget()  # Hide the pipeline view
+            self.grid_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
     def _memory_window_open(self):  # True if the Memory window exists and was not closed by the user
         return self.memory_window is not None and self.memory_window.winfo_exists()
