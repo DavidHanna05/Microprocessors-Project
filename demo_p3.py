@@ -1,9 +1,10 @@
 # Demo of Member 3's part before integration: python demo_p3.py
-# Opens the real main window and runs the REAL memory, load/store buffers, stations and CDB on a small
-# load/store program. The cache, branch unit and issue unit are small stand-ins until Members 4, 5 and 1 merge.
+# Opens the real main window and runs the REAL memory, cache, load/store buffers, stations and CDB on a small
+# load/store program. The branch unit and issue unit are small stand-ins until they are wired in at integration.
 # Press "Memory" to open the memory window: bytes 16-23 change from 3.00 to 6.00 in cycle 15.
 # Owner: Member 3
 
+from core.cache import Cache  # Member 4's real cache: LRU, write-through, hit/miss counters
 from core.cdb import CDB  # Member 2's real CDB (oldest ready result wins)
 from core.config import Config  # Defaults: hit latency 1, miss penalty 10, block size 16
 from core.engine import Component, Engine  # Real cycle loop
@@ -22,25 +23,6 @@ PROGRAM = [
     (Instruction(3, "L.D", dest="F6", src1="R0", immediate=16, raw="L.D F6, 16(R0)"), 16, None),  # Clash: waits, reads 6.00
     (Instruction(4, "L.D", dest="F8", src1="R0", immediate=40, raw="L.D F8, 40(R0)"), 40, None),  # Miss, block 2: 10.00
 ]
-
-
-class DemoCache(Component):  # Stand-in for Member 4's cache (same two calls): first touch of a block misses
-    def __init__(self, engine):
-        super().__init__(engine)
-        self.blocks = set()  # Block numbers already in the cache (no size limit or LRU in this stand-in)
-
-    def access(self, addr, size):  # Counted access at the start of a load/store
-        config = self.engine.config
-        cycles, results = 0, []
-        for block in range(addr // config.block_size, (addr + size - 1) // config.block_size + 1):  # Blocks touched
-            hit = block in self.blocks
-            cycles += config.cache_hit_latency + (0 if hit else config.cache_miss_penalty)
-            results.append((block, "hit" if hit else "miss"))
-            self.blocks.add(block)  # Now it is in the cache
-        return self.engine.get("memory").read_bytes(addr, size), cycles, results
-
-    def write(self, addr, data):  # Store's write in its write cycle: write-through to memory
-        self.engine.get("memory").write_bytes(addr, data)
 
 
 class DemoBranch(Component):  # Stand-in for Member 5: there are no branches in this demo
@@ -70,7 +52,7 @@ class DemoIssue(Component):  # Stand-in for Member 1's issue unit: one load/stor
 
 def build(engine):  # Registers the components in the agreed run order (CLAUDE.md); called again on Reset
     engine.add_component("memory", Memory(engine))
-    engine.add_component("cache", DemoCache(engine))
+    engine.add_component("cache", Cache(engine))  # Member 4's real cache (its snapshot feeds the cache panel)
     engine.add_component("stations", ReservationStations(engine))
     engine.add_component("load_store", LoadStoreBuffers(engine))
     engine.add_component("branch", DemoBranch(engine))
