@@ -95,8 +95,10 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         latency = self.engine.config.latency_of(instruction.opcode)  # Number of execute stages
         mem = start + latency  # MEM right after the last execute stage
         mem_end = mem + row.cache_cycles - 1 if is_memory else mem  # A cache miss keeps MEM busy for all its cycles
-        if instruction.op_type == OpType.STORE:  # S.D needs its value only when it is written (end of MEM)
-            needs = [(instruction.src2, mem_end)]
+        if instruction.op_type == OpType.STORE:  # A store never waits in ID (Lecture 3 FP timing figure):
+            mem = self._first_store_mem(row, mem)  # it does EX now and waits after EX (s) until it may use MEM
+            mem_end = mem + row.cache_cycles - 1
+            needs = []  # Its value is already checked by _first_store_mem
         elif is_memory:  # L.D only needs its base register, and R registers never change in this mode
             needs = []
         else:  # FP op needs both operands at its first execute stage
@@ -115,6 +117,17 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         self._make_plan(row, start, latency, mem, mem_end)  # All clear: fix the plan
         return True
 
+    def _first_store_mem(self, row, mem):  # Earliest MEM step for a store, at or after `mem`
+        producer = self._producer(row, row.instruction.src2)  # Instruction that makes the stored value (or None)
+        while True:
+            mem_end = mem + row.cache_cycles - 1  # Last MEM step: the value is written then
+            value_ready = producer is None or producer.ready_step < mem_end  # Forwarded in time for the write
+            mem_free = not any(step in self.mem_taken for step in range(mem, mem_end + 1))  # One in MEM at a time
+            in_order = mem > self.last_memory_end  # After older loads/stores
+            if value_ready and mem_free and in_order:
+                return mem
+            mem += 1  # One more s after EX
+
     def _producer(self, row, reg):  # Newest older instruction that writes reg (None: value is in the register file)
         for older in reversed(self.rows[:row.number]):
             if older.instruction.dest == reg:
@@ -131,6 +144,8 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             names = [f"EX{i}" for i in range(1, latency + 1)]  # User chose a longer address calculation
         for offset, name in enumerate(names):
             row.plan[start + offset] = name  # One execute stage per step
+        for step in range(start + latency, mem):
+            row.plan[step] = STALL  # Only stores: waiting after EX for their value or for MEM
         for step in range(mem, mem_end + 1):
             row.plan[step] = "MEM"  # A cache miss keeps MEM busy for hit latency + penalty steps
             self.mem_taken.add(step)  # Nobody else may use MEM in those steps

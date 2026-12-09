@@ -252,6 +252,51 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(engine.current()["components"]["pipeline"]["rows"][0]["cells"].get(last), None)
 
 
+class TestTeamAnswers(unittest.TestCase):  # One test per answer in "Regular Pipeline Answers" (9 Dec), Part 3 task 4
+    def test_q1_store_waits_after_ex(self):  # Lecture 3 FP figure: S.D goes IF ID EX s s s MEM
+        program = [ins(0, "ADD.D", "F2", "F4", "F6"), ins(1, "S.D", None, "R0", "F2", 0)]
+        engine = run(program, {"ADD.D": 4})
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "s", "s", "s", "MEM", "WB"])
+        self.assertEqual(cycle_of(engine, 1, "MEM"), 8)  # Same MEM cycle as when it waited in ID: same total
+
+    def test_q1_lecture_figure(self):  # Full example of the figure: L.D / MUL.D / ADD.D / S.D, latencies 7 and 4
+        program = [ins(0, "L.D", "F4", "R2", immediate=0), ins(1, "MUL.D", "F0", "F4", "F6"),
+                   ins(2, "ADD.D", "F2", "F0", "F8"), ins(3, "S.D", None, "R2", "F2", 0)]
+        engine = run(program, {"MUL.D": 7, "ADD.D": 4})
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "s"] + [f"M{i}" for i in range(1, 8)] + ["MEM", "WB"])
+        self.assertEqual(stages(engine, 2), ["IF", "s", "ID"] + ["s"] * 6 + ["A1", "A2", "A3", "A4", "MEM", "WB"])
+        cells = engine.current()["components"]["pipeline"]["rows"][3]["cells"]
+        self.assertEqual([cells[c] for c in range(12, 19)], ["ID", "EX", "s", "s", "s", "MEM", "WB"])
+        # S.D waits after EX for ADD.D's A4 (cycle 15), then one more cycle because ADD.D is in MEM in cycle 16
+
+    def test_q1_other_instructions_still_stall_in_id(self):  # Only stores changed
+        program = [ins(0, "L.D", "F0", "R1", immediate=0), ins(1, "MUL.D", "F2", "F0", "F4")]
+        engine = run(program, {"MUL.D": 3})
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "s", "M1", "M2", "M3", "MEM", "WB"])  # Load-use: 1 stall
+
+    def test_q4_load_then_store_of_the_loaded_value_no_stall(self):  # Forwarded MEM/WB -> MEM
+        program = [ins(0, "L.D", "F2", "R0", immediate=0), ins(1, "S.D", None, "R0", "F2", 8)]
+        engine = run(program)
+        self.assertEqual(stages(engine, 0), ["IF", "ID", "EX", "MEM", "WB"])
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # 0 stalls
+        self.assertEqual(engine.get("memory").read_value(8, "L.D"), 4.0)  # The loaded 4.0 was stored at 8
+
+    def test_q5_waw_div_then_load(self):  # No WB collision, yet the short L.D must write F2 after the long DIV.D
+        program = [ins(0, "DIV.D", "F2", "F4", "F6"), ins(1, "L.D", "F2", "R0", immediate=0)]
+        engine = run(program, {"DIV.D": 4}, fp_registers={"F4": 8.0, "F6": 2.0})
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "s", "s", "s", "EX", "MEM", "WB"])
+        self.assertEqual(cycle_of(engine, 1, "WB"), cycle_of(engine, 0, "WB") + 1)  # Writes in program order
+        self.assertEqual(engine.get("registers").read("F2")[0], 4.0)  # Final F2 = the load (memory 0-7), not 8/2
+
+    def test_q7_store_wb_does_not_delay_others(self):  # A store's W writes no register and blocks nobody
+        program = [ins(0, "S.D", None, "R0", "F4", 16), ins(1, "L.D", "F6", "R0", immediate=8),
+                   ins(2, "ADD.D", "F8", "F10", "F12")]
+        engine = run(program, {"ADD.D": 1})
+        self.assertEqual(stages(engine, 0), ["IF", "ID", "EX", "MEM", "WB"])
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # No s: right behind the store
+        self.assertEqual(stages(engine, 2), ["IF", "ID", "A1", "MEM", "WB"])
+
+
 class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winter 2026), Exercise 2
     # Program in the tutorial: MUL.D F0,F4,F6 / ... / ... / ADD.D F2,F4,F6 / ... / ... / L.D F2,0(R2)
     # The four "..." lines are integer instructions. Regular mode does not run them (TA's ruling), so here they
