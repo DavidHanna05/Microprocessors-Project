@@ -196,6 +196,15 @@ class TestValues(unittest.TestCase):
         self.assertEqual(registers["F2"], 10.0)
         self.assertEqual(engine.get("memory").read_bytes(16, 8), struct.pack(">d", 10.0))  # All 8 bytes
 
+    def test_load_after_store_miss_reads_the_stored_value(self):  # The load must not read before the store writes
+        from core.pipeline import build_pipeline  # Also with Member 4's real cache
+        program = [ins(0, "S.D", None, "R0", "F4", 16), ins(1, "L.D", "F8", "R0", immediate=16)]
+        for build in (build_with_fakes, build_pipeline):
+            with self.subTest(build=build.__name__):
+                engine = run(program, build=build, fp_registers={"F4": 6.0}, cache_miss_penalty=10)  # Store misses
+                self.assertEqual(engine.get("memory").read_value(16, "L.D"), 6.0)  # Store wrote (memory held 3.0)
+                self.assertEqual(engine.get("registers").read("F8")[0], 6.0)  # Load got the stored value, not 3.0
+
     def test_register_written_only_at_wb(self):
         program = [ins(0, "ADD.D", "F2", "F0", "F4")]
         config = Config(fp_registers={"F0": 1.0, "F4": 2.0})

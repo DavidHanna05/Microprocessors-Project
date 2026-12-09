@@ -153,7 +153,7 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         instruction = row.instruction
         row.address = (instruction.immediate or 0) + self._read_register(instruction.src1)  # offset + base
         if instruction.op_type == OpType.LOAD:
-            row.value, row.cache_cycles, row.cache_result = self._cache_load(row)
+            _, row.cache_cycles, row.cache_result = self._cache_load(row)  # Time only: the value is read at the end of MEM
         else:  # Store: timed and counted now, its bytes are written at the end of MEM
             _, row.cache_cycles, row.cache_result = self.engine.get("cache").access(row.address, DOUBLE_SIZE, False)
 
@@ -166,6 +166,8 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             x = self._operand(row, instruction.src1)
             y = self._operand(row, instruction.src2)
             row.value = compute_fp(instruction.opcode, x, y)
+        elif self.step == row.mem_end and instruction.op_type == OpType.LOAD:  # Last MEM step: read the value now,
+            row.value = self.engine.get("memory").read_value(row.address, "L.D")  # after older stores wrote (write-through)
         elif self.step == row.mem_end and instruction.op_type == OpType.STORE:  # Last MEM step: the store is written
             row.value = self._operand(row, instruction.src2)  # Store value (forwarded into MEM)
             self._cache_store(row)
