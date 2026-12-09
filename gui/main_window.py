@@ -12,6 +12,7 @@ from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, ap
 from gui.panels.program_panel import ProgramPanel  # Member 1
 from gui.panels.cache_panel import CachePanel  # Member 4
 from gui.panels.registers_panel import RegistersPanel  # Member 4
+from gui.panels.predictor_panel import PredictorPanel  # Member 4
 from gui.panels.stations_panel import StationsPanel  # Member 2
 from gui.panels.buffers_panel import BuffersPanel  # Member 3
 from gui.panels.memory_window import MemoryWindow  # Member 3 (separate window, opened with the Memory button)
@@ -98,6 +99,8 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             return panel
         if title == "Cache":  # Cache slots and hit/miss counters
             return CachePanel(box)
+        if title == "Branch predictor":  # 2-bit counter, B stations and resolved branches
+            return PredictorPanel(box)
         return PlaceholderPanel(box, "Coming soon (" + owner + ")")  # Not delivered yet
 
     # ---------- what the buttons do ----------
