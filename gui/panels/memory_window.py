@@ -1,10 +1,15 @@
-# Separate memory window: every 8-byte group as hex bytes and as a double, plus a form to preload values.
+# Separate memory window: one row per byte (address, binary), grouped by 8 bytes with the double they hold,
+# plus a form to preload values.
 # Owner: Member 3
 
 import tkinter as tk  # Python's built-in GUI library
 from tkinter import ttk  # Treeview (table) and Combobox (drop-down list)
 
+from gui.panel import HEADING, PANEL  # Theme colours used to shade alternate 8-byte groups
 from gui.panels.buffers_panel import cell_text  # Same cell formatting as the buffer tables (4.00, blanks, ...)
+
+GROUP = 8  # Bytes per group: one double
+VALUE_ROW = 3  # Which row of a group shows the value (near the middle, so it reads as the group's value)
 
 # What the user can preload: shown name -> store opcode that has the right byte format
 PRELOAD_TYPES = {"Double (8 bytes)": "S.D", "Integer (8 bytes)": "SD", "Word (4 bytes)": "SW"}
@@ -34,11 +39,14 @@ class MemoryWindow(tk.Toplevel):  # Toplevel = a second window next to the main 
 
         table_frame = tk.Frame(self)  # The table with a scrollbar on its right
         table_frame.pack(fill="both", expand=True, padx=8, pady=6)
-        columns = [("addresses", "Addresses", 90), ("bytes", "Bytes (hex)", 220), ("double", "As double", 100)]
+        columns = [("address", "Address", 70), ("binary", "Binary", 110), ("double", "Value (double)", 110)]
         self.table = ttk.Treeview(table_frame, columns=[key for key, _, _ in columns], show="headings", height=20)
         for key, heading, width in columns:
             self.table.heading(key, text=heading)  # Column title
             self.table.column(key, width=width, anchor="center")
+        self.table.tag_configure("group_a", background=PANEL)  # Even groups (0-7, 16-23, ...): white
+        self.table.tag_configure("group_b", background=HEADING)  # Odd groups (8-15, 24-31, ...): light grey-blue
+        self.table.tag_configure("value", font=("Consolas", 9, "bold"))  # The row that shows the group's value
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)  # Scrolls the table
         self.table.configure(yscrollcommand=scrollbar.set)  # Table tells the scrollbar where it is
         self.table.pack(side="left", fill="both", expand=True)
@@ -48,12 +56,24 @@ class MemoryWindow(tk.Toplevel):  # Toplevel = a second window next to the main 
         memory = snapshot["components"].get("memory")  # This component's part
         if memory is None:  # No memory registered (should not happen in the real program)
             return
-        self.table.delete(*self.table.get_children())  # Remove the old rows
         data = memory["bytes"]  # Every byte
-        for i, value in enumerate(memory["doubles"]):  # One row per 8-byte group, value already computed by memory
-            start = 8 * i  # First address of this group
-            hex_bytes = " ".join(f"{byte:02X}" for byte in data[start:start + 8])  # e.g. "40 10 00 00 00 00 00 00"
-            self.table.insert("", "end", values=(f"{start}-{start + 7}", hex_bytes, cell_text(value)))
+        doubles = memory["doubles"]  # Value of each 8-byte group, already computed by memory
+        if len(self.table.get_children()) != len(data):  # First render (or a new memory size): build the rows once
+            self.table.delete(*self.table.get_children())  # Remove any old rows
+            for address in range(len(data)):  # One row per byte; iid = the address as text
+                group = address // GROUP  # Which 8-byte group it belongs to
+                tags = ["group_a" if group % 2 == 0 else "group_b"]  # Alternate shading shows where a group ends
+                if address % GROUP == VALUE_ROW:  # The row that will show the value
+                    tags.append("value")
+                self.table.insert("", "end", iid=str(address), tags=tags)
+        for address, byte in enumerate(data):  # Update every row's cells (faster than rebuilding 1024 rows)
+            binary = f"{byte:08b}"  # 8 bits, e.g. "01000000"
+            binary = binary[:4] + " " + binary[4:]  # Split into two nibbles: "0100 0000"
+            group = address // GROUP  # Which 8-byte group
+            value = ""  # Most rows leave the value column empty
+            if address % GROUP == VALUE_ROW and group < len(doubles):  # One row per group shows its double
+                value = cell_text(doubles[group])  # e.g. "4.00"
+            self.table.item(str(address), values=(address, binary, value))
 
     def _preload(self):  # "Preload" button: put a typed value into memory before the run starts
         if self.engine.cycle != 0:  # Only before cycle 1, so the run always starts from the same memory

@@ -54,17 +54,22 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
         stores = [panel.store_table.item(i, "values") for i in panel.store_table.get_children()]
         self.assertEqual(stores[0][:5], ("S1", "Yes", "S.D", "16", "6.00"))  # Store row with its value
 
+    def group(self, window, start):  # (binary of the 8 bytes from start, value shown for the group)
+        rows = [[str(v) for v in window.table.item(str(a), "values")] for a in range(start, start + 8)]  # One row per byte
+        self.assertEqual([r[0] for r in rows], [str(a) for a in range(start, start + 8)])  # One address per row
+        values = [r[2] for r in rows if r[2] != ""]  # Only one row of the group shows the value
+        self.assertEqual(len(values), 1)
+        return [r[1] for r in rows], values[0]
+
     def test_memory_window_rows_and_preload(self):
         window = MemoryWindow(self.root, self.engine, lambda: None)
         window.render(self.engine.current())
-        first = window.table.item(window.table.get_children()[0], "values")
-        self.assertEqual(first, ("0-7", "40 10 00 00 00 00 00 00", "4.00"))  # 4.00 in IEEE 754
+        self.assertEqual(self.group(window, 0), (["0100 0000", "0001 0000"] + ["0000 0000"] * 6, "4.00"))  # 4.0 = 40 10 00 ...
         window.address_entry.insert(0, "80")  # Preload 2.5 as a double at 80
         window.value_entry.insert(0, "2.5")
         window._preload()
         window.render(self.engine.current())
-        row = window.table.item(window.table.get_children()[10], "values")  # Row 10 = addresses 80-87
-        self.assertEqual(row, ("80-87", "40 04 00 00 00 00 00 00", "2.50"))
+        self.assertEqual(self.group(window, 80), (["0100 0000", "0000 0100"] + ["0000 0000"] * 6, "2.50"))  # 40 04 00 ...
         self.assertEqual(self.engine.config.memory_preload[80], 0x40)  # Kept in the config, so Reset keeps it
 
     def test_main_window_shows_our_panel_and_memory(self):  # Slot (1, 0) and the Memory button
@@ -78,8 +83,8 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
             self.assertIsInstance(window.memory_window, MemoryWindow)
             window.run_to_end()
             self.assertEqual(window.cycle_label.cget("text"), "Cycle 28  (finished)")
-            row = window.memory_window.table.item(window.memory_window.table.get_children()[2], "values")
-            self.assertEqual(row, ("16-23", "40 18 00 00 00 00 00 00", "6.00"))  # Window followed the run
+            self.assertEqual(self.group(window.memory_window, 16),
+                             (["0100 0000", "0001 1000"] + ["0000 0000"] * 6, "6.00"))  # Window followed the run
         finally:
             window.destroy()
 
