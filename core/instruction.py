@@ -9,7 +9,7 @@ class OpType(Enum):  # The category of an instruction decides which unit runs it
     FP_ADD = "FP add/sub"  # ADD.D, SUB.D, ADD.S, SUB.S
     FP_MUL = "FP multiply"  # MUL.D, MUL.S
     FP_DIV = "FP divide"  # DIV.D, DIV.S
-    INT_ALU = "Integer ALU"  # ADDI, SUBI (32-bit), DADDI, DSUBI (64-bit)
+    INT_ALU = "Integer ALU"  # ADDI, SUBI (32-bit), DADDI, DSUBI (64-bit), DSUB (64-bit, two registers)
     LOAD = "Load"  # LW, LD, L.S, L.D
     STORE = "Store"  # SW, SD, S.S, S.D
     BRANCH = "Branch"  # BEQ, BNE (two registers), BEQZ, BNEZ (one register vs 0)
@@ -32,6 +32,7 @@ OPCODES = {
     "DIV.D": OpType.FP_DIV, "DIV.S": OpType.FP_DIV,  # Divide
     "ADDI": OpType.INT_ALU, "SUBI": OpType.INT_ALU,  # 32-bit add/sub immediate
     "DADDI": OpType.INT_ALU, "DSUBI": OpType.INT_ALU,  # 64-bit (double word) add/sub immediate
+    "DSUB": OpType.INT_ALU,  # 64-bit subtract of two registers: DSUB Rd, Rs, Rt (Tutorial 2, Exercise 1)
     "LW": OpType.LOAD, "LD": OpType.LOAD,  # Integer loads (word, double word)
     "L.S": OpType.LOAD, "L.D": OpType.LOAD,  # FP loads (single, double)
     "SW": OpType.STORE, "SD": OpType.STORE,  # Integer stores
@@ -41,7 +42,10 @@ OPCODES = {
 }
 
 # Result width of integer ALU ops: ADDI/SUBI compute on 32 bits and sign-extend to 64 (MIPS64)
-INT_RESULT_BITS = {"ADDI": 32, "SUBI": 32, "DADDI": 64, "DSUBI": 64}
+INT_RESULT_BITS = {"ADDI": 32, "SUBI": 32, "DADDI": 64, "DSUBI": 64, "DSUB": 64}
+
+# Integer ALU ops whose second operand is a register (src2), not an immediate
+INT_REGISTER_OPS = ("DSUB",)
 
 # Which station kind each category issues to
 STATION_FOR = {

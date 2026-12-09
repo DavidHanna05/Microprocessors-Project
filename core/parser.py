@@ -4,7 +4,7 @@
 import dataclasses  # dataclasses.replace builds a copy of a frozen Instruction with one field changed
 import re  # Regular expressions to recognise labels, registers, immediates and offset(base)
 
-from core.instruction import Instruction, OpType, normalize_opcode  # Shared instruction model
+from core.instruction import INT_REGISTER_OPS, Instruction, OpType, normalize_opcode  # Shared instruction model
 
 LABEL_RE = re.compile(r"^([A-Z_][A-Z0-9_]*)\s*:(.*)$")  # "LOOP:" or "LOOP: L.D F0, 0(R1)"
 REGISTER_RE = re.compile(r"^([RF])(\d+)$")  # "R1", "F12" (after uppercasing)
@@ -73,6 +73,11 @@ def parse_instruction(opcode, operands, line_no):  # Returns the Instruction fie
         return {"dest": parse_register(operands[0], line_no, "F"),  # Result register
                 "src1": parse_register(operands[1], line_no, "F"),  # First operand
                 "src2": parse_register(operands[2], line_no, "F")}  # Second operand
+    if opcode in INT_REGISTER_OPS:  # DSUB Rd, Rs, Rt (second operand is a register)
+        check_count(opcode, operands, 3, "Rd, Rs, Rt", line_no)
+        return {"dest": parse_register(operands[0], line_no, "R"),  # Result register
+                "src1": parse_register(operands[1], line_no, "R"),  # First operand
+                "src2": parse_register(operands[2], line_no, "R")}  # Second operand
     if op_type == OpType.INT_ALU:  # ADDI Rd, Rs, #imm
         check_count(opcode, operands, 3, form, line_no)
         return {"dest": parse_register(operands[0], line_no, "R"),  # Result register

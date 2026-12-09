@@ -14,7 +14,7 @@ from gui.panel import ACCENT, BACKGROUND  # Shared pink theme
 # not shown; its latencies stay as they are in the config.
 LATENCY_GROUPS = [
     ("Floating point", ["ADD.D", "SUB.D", "MUL.D", "DIV.D"]),
-    ("Integer", ["ADDI", "SUBI", "DADDI", "DSUBI"]),
+    ("Integer", ["ADDI", "SUBI", "DADDI", "DSUBI", "DSUB"]),
     ("Loads (+ cache time)", ["LW", "LD", "L.D"]),
     ("Stores (+ cache time)", ["SW", "SD", "S.D"]),
     ("Branches", ["BEQ", "BNE", "BEQZ", "BNEZ"]),

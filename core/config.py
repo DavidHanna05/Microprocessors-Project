@@ -11,7 +11,7 @@ DEFAULT_LATENCIES = {
     "MUL.D": 10, "MUL.S": 10,  # FP multiply
     "DIV.D": 40, "DIV.S": 40,  # FP divide
     "ADDI": 1, "SUBI": 1,  # 32-bit integer ALU
-    "DADDI": 1, "DSUBI": 1,  # 64-bit integer ALU
+    "DADDI": 1, "DSUBI": 1, "DSUB": 1,  # 64-bit integer ALU
     "BEQ": 1, "BNE": 1, "BEQZ": 1, "BNEZ": 1,  # Branch compare
     "LW": 1, "LD": 1, "L.S": 1, "L.D": 1,  # Loads: address calculation (cache time is added on top)
     "SW": 1, "SD": 1, "S.S": 1, "S.D": 1,  # Stores: address calculation (cache time is added on top)
