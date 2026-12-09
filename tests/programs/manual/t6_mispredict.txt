@@ -1,0 +1,8 @@
+; Test 6: a forward branch that is NOT taken. The counter starts at 11 (predict taken),
+; so the first prediction is wrong: the instructions at SKIP are issued, then flushed. TOMASULO ONLY.
+ADDI R1, R0, #1
+BEQ R1, R0, SKIP     ; R1 = 1, R0 = 0 -> not taken (predicted taken: mispredict)
+L.D F0, 8(R0)        ; F0 = 2.00 (correct path)
+ADD.D F2, F0, F0     ; F2 = 4.00
+SKIP:
+S.D F2, 16(R0)       ; memory 16-23 = 4.00 (was 3.00)

@@ -383,7 +383,7 @@ class TestStationsPanel(unittest.TestCase):  # Step 6: the panel only copies the
     def test_cells_copied_from_snapshot(self):
         self.panel.render(self.snapshot)
         m2 = self.lines("M")[1]
-        self.assertEqual(m2, {"tag": "M2", "busy": "Yes", "qj": "M1", "vk": "8.0"})
+        self.assertEqual(m2, {"tag": "M2", "busy": "Yes", "qj": "M1", "vk": "8.00"})
         a2 = self.lines("A")[1]
         self.assertEqual((a2["busy"], a2["qj"]), ("No", ""))  # Free station: None shown as empty
 
@@ -401,7 +401,7 @@ class TestStationsPanel(unittest.TestCase):  # Step 6: the panel only copies the
     def test_cdb_line(self):
         self.panel.render(self.snapshot)
         self.assertEqual(self.panel.cdb_label.cget("text"),
-                         "CDB: L2 = 2.0   (#2 L.D F2, 45(R3) (iteration 1))   waiting: I1")
+                         "CDB: L2 = 2.00   (#2 L.D F2, 45(R3) (iteration 1))   waiting: I1")
         self.snapshot["components"]["cdb"] = {"sent": None, "waiting": []}
         self.panel.render(self.snapshot)
         self.assertEqual(self.panel.cdb_label.cget("text"), "CDB: idle")

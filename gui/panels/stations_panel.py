@@ -65,14 +65,16 @@ class StationsPanel(Panel):  # Shows the stations of core/stations.py and the CD
             return "Yes"  # Holds an instruction
         if value is False:  # Free station
             return "No"  # Free
-        return str(value)  # Numbers, tags and opcodes as they are
+        if isinstance(value, float):  # FP values (Vj, Vk, CDB value): 2 decimals like the other panels, e.g. 4.00
+            return f"{value:.2f}"  # Display only: the station keeps the full value
+        return str(value)  # Integers, tags and opcodes as they are
 
-    def _cdb_text(self, cdb):  # The line under the tables, e.g. "CDB: M1 = 6.0 (#3 MUL.D ...)"
+    def _cdb_text(self, cdb):  # The line under the tables, e.g. "CDB: M1 = 6.00 (#3 MUL.D ...)"
         if cdb["sent"] is None:  # Nothing was broadcast this cycle
             text = "CDB: idle"
         else:  # One result was broadcast
             sent = cdb["sent"]  # {"tag", "value", "instruction"}
-            text = "CDB: " + sent["tag"] + " = " + str(sent["value"]) + "   (" + sent["instruction"] + ")"  # Tag = value
+            text = "CDB: " + sent["tag"] + " = " + self._cell(sent["value"]) + "   (" + sent["instruction"] + ")"  # Tag = value
         if len(cdb["waiting"]) > 0:  # Results that lost the bus this cycle and retry next cycle
             text = text + "   waiting: " + ", ".join(cdb["waiting"])
         held = cdb.get("held", [])  # Results held back by an unresolved branch (empty list if missing)

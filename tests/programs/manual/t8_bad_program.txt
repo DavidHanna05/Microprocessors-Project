@@ -1,0 +1,4 @@
+; Test 8: must be REJECTED with a clear error (unknown opcode on line 4), not crash.
+ADDI R1, R0, #8
+L.D F0, 0(R1)
+MOVE.D F2, F0

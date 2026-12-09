@@ -16,7 +16,7 @@ FIXED_COLUMNS = [("instruction", "Instruction", 170), ("cache", "Cache", 110)]  
 
 class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo panels in regular mode
     def __init__(self, master):
-        super().__init__(master)  # Pink Panel frame
+        super().__init__(master)  # White Panel frame
         self.title = tk.Label(self, text="Regular pipeline", anchor="w", fg=ACCENT,
                               font=("Segoe UI", 12, "bold"))  # Cycle and stall count line
         self.title.pack(fill="x", padx=4, pady=(4, 2))
@@ -26,10 +26,11 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         bottom = tk.Frame(self)  # Bottom: registers, cache and memory side by side
         bottom.pack(fill="both", expand=True)
         self.registers = self._boxed(bottom, "Register files", RegistersPanel)  # Same panel as Tomasulo mode
-        self.cache = self._boxed(bottom, "Cache", CachePanel)  # Same panel as Tomasulo mode
         self.memory_table = self._make_table(bottom, "Memory", [("addresses", "Addresses", 80),
                                                                 ("bytes", "Bytes (hex)", 200),
-                                                                ("double", "As double", 80)])
+                                                                ("double", "As double", 80)])  # Packed before
+        self.cache = self._boxed(bottom, "Cache", CachePanel)  # the cache: on a small screen the cache (which
+        # scrolls sideways) gets narrower instead of pushing the memory table off the window
 
     def _make_stage_table(self):  # Table with scrollbars: many cycles need horizontal scrolling
         frame = tk.LabelFrame(self, text="Stage table (s = stall)")
@@ -52,7 +53,7 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
 
     def _make_table(self, parent, title, columns):  # A titled table with a vertical scrollbar
         frame = tk.LabelFrame(parent, text=title)
-        frame.pack(side="left", fill="both", expand=True, padx=4, pady=2)  # Side by side
+        frame.pack(side="right", fill="both", expand=True, padx=4, pady=2)  # On the right, next to the cache
         table = ttk.Treeview(frame, columns=[key for key, _, _ in columns], show="headings", height=10)
         for key, heading, width in columns:
             table.heading(key, text=heading)  # Column title

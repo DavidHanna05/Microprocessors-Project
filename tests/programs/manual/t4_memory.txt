@@ -1,0 +1,8 @@
+; Test 4: memory: max 2 loads/stores at once, address clash, store then load. Runs in BOTH modes.
+L.D F0, 0(R0)        ; F0 = 4.00  (block 0 miss)
+L.D F2, 16(R0)       ; F2 = 3.00  (block 1 miss, runs at the same time as the first load)
+L.D F4, 32(R0)       ; F4 = 5.00  (block 2 miss, must wait: only 2 memory operations at once)
+ADD.D F6, F0, F2     ; F6 = 7.00
+S.D F6, 56(R0)       ; memory 56-63 = 7.00 (was 8.00)
+L.D F8, 56(R0)       ; F8 = 7.00  address clash with the store: may not issue until the store is done
+MUL.D F10, F8, F4    ; F10 = 35.00

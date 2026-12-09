@@ -1,0 +1,4 @@
+; Test 3: two results ready in the same cycle -> one CDB, oldest first. Runs in BOTH modes.
+L.D F2, 0(R0)        ; F2 = 4.00
+ADD.D F6, F2, F2     ; F6 = 8.00  } both wait for F2, start together, finish together:
+SUB.D F8, F2, F2     ; F8 = 0.00  } ADD.D (older) writes first, SUB.D waits one cycle

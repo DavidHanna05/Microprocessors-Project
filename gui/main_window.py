@@ -1,14 +1,16 @@
 # Main window: top bar (Load, Config, Prev/Next/Run/Reset, cycle counter, mode) and the panel grid.
 # Owner: Member 4 (Phase 0), written by Member 2 with Member 4's permission
 
+import os  # To show the loaded file's name
 import tkinter as tk  # Python's built-in GUI library
-from tkinter import filedialog, messagebox  # File picker and pop-up messages
+from tkinter import filedialog, messagebox, ttk  # File picker, pop-up messages, scrollbar
 
 from core.config import Config  # Settings used before any program is loaded
 from core.engine import Engine  # Rebuilds a fresh Tomasulo run when switching back
 from core.pipeline import make_pipeline_engine  # Member 5: regular pipeline engine
 from gui.config_dialog import ask_config  # Member 5: the Config button's dialog
-from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
+from gui.panel import (ACCENT, ACCENT_ACTIVE, BACKGROUND, BORDER, MUTED, PANEL, SECTION_FONT, TEXT, TITLE_FONT,
+                       PlaceholderPanel, apply_theme, fit_columns, shrink_columns)  # Shared theme
 from gui.panels.program_panel import ProgramPanel  # Member 1
 from gui.panels.cache_panel import CachePanel  # Member 4
 from gui.panels.registers_panel import RegistersPanel  # Member 4
@@ -30,59 +32,136 @@ SLOTS = [(0, 0, "Program & instruction status", "Member 1"),
 class MainWindow(tk.Tk):  # The one window of the simulator
     def __init__(self):
         super().__init__()  # Creates the Tk window
-        apply_theme(self)  # Pink colours, before any widget is created
+        apply_theme(self)  # Colours and fonts, before any widget is created
         self.title("Tomasulo Simulator")  # Window title bar
-        self.geometry("1500x900")  # Big enough for every panel
+        self._fill_screen()  # Never bigger than the screen (the old fixed 1500x900 was cut off on laptops)
         self.engine = None  # Set by set_engine; None until a program is loaded
         self.on_load = None  # Function(text) -> Engine, given by main.py once the parser exists
         self.mode = tk.StringVar(value="tomasulo")  # Which simulator is shown (clarification 6)
         self.memory_window = None  # Member 3's memory window, created by the Memory button
         self.settings = Config()  # Config chosen with the Config button before a program is loaded
         self.totals = {"tomasulo": None, "pipeline": None}  # Cycles of the last finished run in each mode
+        self.file_name = ""  # Name of the loaded program, shown next to the cycle counter
         self._make_top_bar()  # Buttons, cycle counter, mode switch
+        self.content = self._make_scroll_area()  # Everything below the top bar scrolls on small screens
         self.panels = self._make_grid()  # Every panel, in its fixed slot
-        self.pipeline_panel = PipelineWindow(self)  # Shown instead of the grid in regular mode
+        self.pipeline_panel = PipelineWindow(self.content)  # Shown instead of the grid in regular mode
         self.pipeline_panel.registers.on_edit = self.preload_register  # Register preload works in regular mode too
+        self.fitted_tables = []  # Every table whose columns follow the window size
+        self._fit_tables(self.grid_frame)  # Columns shrink to fit their box instead of being cut off
+        self._fit_tables(self.pipeline_panel)
+        self.share_job = None  # Pending "share the width again" call after a resize
+        self.bind("<Configure>", self._on_window_resize)  # Window opened, maximised or resized
+
 
     # ---------- building the window ----------
 
+    def _fill_screen(self):  # Window as big as the screen, maximised where the system allows it
+        width = self.winfo_screenwidth()  # Screen size in pixels
+        height = self.winfo_screenheight()
+        self.geometry(str(width) + "x" + str(height) + "+0+0")  # Whole screen, top-left corner
+        try:
+            self.state("zoomed")  # Windows: a real maximised window (title bar and taskbar stay visible)
+        except tk.TclError:  # Other systems have no "zoomed" state: the line above already fills the screen
+            pass
+
     def _make_top_bar(self):  # The row of buttons at the top
-        bar = tk.Frame(self, bg=BACKGROUND, pady=6)  # Same colour as the window
-        bar.pack(fill="x", padx=8)  # Across the whole width
+        bar = tk.Frame(self, bg=PANEL, pady=8, padx=8)  # White bar across the top
+        bar.pack(fill="x")
+        tk.Frame(self, bg=BORDER, height=1).pack(fill="x")  # Thin line under the bar
         self._button(bar, "Load program", self.load_program)  # Each button calls one method
         self._button(bar, "Config", self.open_config)
-        self._button(bar, "◀ Previous", self.previous)
-        self._button(bar, "Next ▶", self.next)
-        self._button(bar, "Run to end ⏭", self.run_to_end)
-        self._button(bar, "Reset ⟲", self.reset)
         self._button(bar, "Memory", self.open_memory)  # Member 3: bytes and values of memory, preload
-        self.cycle_label = tk.Label(bar, text="No program loaded", bg=BACKGROUND, fg=ACCENT,
+        self._separator(bar)  # Gap between the file buttons and the run buttons
+        self._button(bar, "Reset", self.reset)
+        self._button(bar, "◀ Previous", self.previous)
+        self._button(bar, "Next ▶", self.next, primary=True)  # The button used most: highlighted
+        self._button(bar, "Run to end", self.run_to_end, primary=True)
+        self.cycle_label = tk.Label(bar, text="No program loaded", bg=PANEL, fg=ACCENT,
                                     font=("Segoe UI", 14, "bold"))  # The cycle counter
-        self.cycle_label.pack(side="left", padx=20)
+        self.cycle_label.pack(side="left", padx=(18, 6))
+        self.file_label = tk.Label(bar, text="", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))  # Loaded file name
+        self.file_label.pack(side="left")
         self._mode_switch(bar)  # Tomasulo / regular pipeline, on the right
 
-    def _button(self, bar, text, command):  # One pink button in the top bar
-        button = tk.Button(bar, text=text, command=command, font=TITLE_FONT, relief="flat",
-                           padx=10, pady=4, cursor="hand2")  # Flat modern look, hand cursor
-        button.pack(side="left", padx=3)  # Buttons from left to right
+    def _button(self, bar, text, command, primary=False):  # One flat button in the top bar
+        button = tk.Button(bar, text=text, command=command, font=TITLE_FONT, padx=12, pady=4,
+                           cursor="hand2", borderwidth=0)  # Flat look, hand cursor
+        if primary:  # Blue with white text; the others keep the light grey of the theme
+            button.configure(bg=ACCENT, fg="white", activebackground=ACCENT_ACTIVE, activeforeground="white")
+        button.pack(side="left", padx=3)  # Small gap between buttons
+
+    def _separator(self, bar):  # A thin vertical line between groups of buttons
+        tk.Frame(bar, bg=BORDER, width=1, height=24).pack(side="left", padx=8)
 
     def _mode_switch(self, bar):  # Two radio buttons; changing mode resets the run
         for text, value in [("Regular pipeline", "pipeline"), ("Tomasulo", "tomasulo")]:  # Right to left
             radio = tk.Radiobutton(bar, text=text, value=value, variable=self.mode, command=self.change_mode,
-                                   bg=BACKGROUND, fg=TEXT, selectcolor="white", font=TITLE_FONT)
-            radio.pack(side="right", padx=4)  # Packed from the right edge
+                                   bg=PANEL, fg=TEXT, activebackground=PANEL, selectcolor="white", font=TITLE_FONT)
+            radio.pack(side="right", padx=6)  # Packed from the right edge
+        tk.Label(bar, text="Mode:", bg=PANEL, fg=MUTED, font=TITLE_FONT).pack(side="right")
+
+    def _make_scroll_area(self):  # A scrollable area below the top bar, so every panel can be reached
+        holder = tk.Frame(self, bg=BACKGROUND)
+        holder.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(holder, bg=BACKGROUND, highlightthickness=0)  # The part that moves
+        scrollbar = ttk.Scrollbar(holder, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scrollbar.set)  # Canvas and scrollbar move together
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        content = tk.Frame(self.canvas, bg=BACKGROUND)  # All panels go inside this frame
+        self.content_item = self.canvas.create_window(0, 0, window=content, anchor="nw")
+        content.bind("<Configure>", self._update_scroll_range)  # Content grew or shrank
+        self.canvas.bind("<Configure>", self._match_window_width)  # Window resized
+        self.bind_all("<MouseWheel>", self._on_mouse_wheel)  # Mouse wheel scrolls the page (Windows)
+        return content
+
+    def _update_scroll_range(self, event):  # The scrollbar covers exactly the height of the panels
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _match_window_width(self, event):  # Panels are always as wide as the window (never cut on the right)
+        self.canvas.itemconfigure(self.content_item, width=event.width)
+
+    def _on_mouse_wheel(self, event):  # Scroll the page, except over a table that scrolls by itself
+        if isinstance(event.widget, (ttk.Treeview, tk.Listbox)):  # The table's own scrolling handles it
+            return
+        self.canvas.yview_scroll(-event.delta // 120, "units")  # One notch = 120 on Windows
+
+    def _fit_tables(self, widget):  # Calls fit_columns on every table inside widget (and inside its children)
+        for child in widget.winfo_children():
+            if isinstance(child, ttk.Treeview) and child.cget("xscrollcommand") == "":  # Tables that scroll
+                fit_columns(child)  # sideways (cache, stage table) keep their widths and their scrollbar
+                self.fitted_tables.append(child)
+            self._fit_tables(child)
+
+    def _on_window_resize(self, event):  # After a resize, let side-by-side tables share the width equally
+        if event.widget is not self:  # Every widget reports its own resizes here too: only the window counts
+            return
+        if self.share_job is not None:  # Many resize events arrive while dragging: only act on the last one
+            self.after_cancel(self.share_job)
+        self.share_job = self.after(150, self._share_width)
+
+    def _share_width(self):  # Shrink every fitted table; each then grows back to its fair share of the space
+        self.share_job = None
+        for table in self.fitted_tables:  # 1. Every table asks for little space
+            shrink_columns(table)
+        self.update_idletasks()  # 2. Tkinter shares the window's width between the tables again
+        for table in self.fitted_tables:  # 3. Every table fills the width it was given
+            table.fit_width(table.winfo_width())
 
     def _make_grid(self):  # Places one panel per slot; returns the list of panels to render
-        grid = self.grid_frame = tk.Frame(self, bg=BACKGROUND)  # Holds all panels (kept to hide it in regular mode)
-        grid.pack(fill="both", expand=True, padx=8, pady=(0, 8))  # Takes the rest of the window
-        for column in range(2):  # Both columns share the extra width equally
-            grid.columnconfigure(column, weight=1)
+        grid = self.grid_frame = tk.Frame(self.content, bg=BACKGROUND)  # Holds all panels (hidden in regular mode)
+        grid.pack(fill="both", expand=True, padx=8, pady=8)  # Takes the whole scroll area
+        for column in range(2):  # Both columns always get exactly half the width ("uniform")
+            grid.columnconfigure(column, weight=1, uniform="half")
         panels = []  # Every panel, so refresh() can call render on all of them
         for row, column, title, owner in SLOTS:
-            box = tk.LabelFrame(grid, text=title, fg=ACCENT, padx=4, pady=4)  # Pink title above the slot
-            box.grid(row=row, column=column, sticky="nsew", padx=4, pady=4)  # Fill the cell
+            box = tk.Frame(grid, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)  # White card
+            box.grid(row=row, column=column, sticky="nsew", padx=5, pady=5)  # Fill the cell
+            tk.Label(box, text=title, font=SECTION_FONT, fg=TEXT, bg=PANEL, anchor="w").pack(fill="x", padx=8,
+                                                                                              pady=(6, 0))
             panel = self._make_panel(box, owner, title)  # The real panel, or a placeholder
-            panel.pack(fill="both", expand=True)
+            panel.pack(fill="both", expand=True, padx=4, pady=(0, 6))
             panels.append(panel)
         return panels
 
@@ -130,10 +209,10 @@ class MainWindow(tk.Tk):  # The one window of the simulator
     def _show_view(self, in_pipeline):  # Regular mode shows the pipeline panel in place of the grid
         if in_pipeline:
             self.grid_frame.pack_forget()  # Hide the Tomasulo panels
-            self.pipeline_panel.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+            self.pipeline_panel.pack(fill="both", expand=True, padx=8, pady=8)
         else:
             self.pipeline_panel.pack_forget()  # Hide the pipeline view
-            self.grid_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+            self.grid_frame.pack(fill="both", expand=True, padx=8, pady=8)
 
     def _memory_window_open(self):  # True if the Memory window exists and was not closed by the user
         return self.memory_window is not None and self.memory_window.winfo_exists()
@@ -188,6 +267,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         try:
             engine = self.on_load(text)  # Parse + build
             self._clear_totals()  # A new program: old totals do not apply
+            self.file_label.config(text=os.path.basename(path))  # e.g. "t5_brief_loop.txt"
             self.set_engine(engine)  # Shows cycle 0
         except ValueError as error:  # Parser errors, e.g. "Line 5: unknown opcode FOO"
             messagebox.showerror("Program error", str(error))

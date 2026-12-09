@@ -43,12 +43,13 @@ These were posted after this file was first written. Where anything below in thi
 7. **Branch prediction** (Member 4 <!-- changed: 7 Dec team plan -->): a 2-bit counter, **initial state 11 (strongly taken)**, updated
    with the standard 2-bit state diagram. Tests use **one branch** with an integer instruction before it
    for the loop index, so one counter is enough (no pattern history table needed).
-8. **Cache write policy:** free choice, but we must justify it (we use write-back + write-allocate).
+8. **Cache write policy:** free choice, but we must justify it (we use **write-through + write-allocate**).
 9. **Single precision (.S) is not required**; double precision is enough. The .S opcodes already in
    `core/instruction.py` / `core/config.py` may stay, but **do not spend time on them** and do not
    write tests for them.
-10. **Load/store time on a miss** includes both the cache hit latency and the miss penalty
-    (our formula below already does this).
+10. **Load/store time on a miss** includes both the cache hit latency and the miss penalty.
+    **TA's ruling (8 Dec): in Tomasulo a load/store takes only the cache time** (hit latency on a hit,
+    hit latency + miss penalty on a miss); its own L.D/S.D latency is not added (see below).
 11. **Register preload:** the user must be able to preload integer and FP registers (already planned).
 12. **Memory initialization and display** (Members 3 and 4): memory is byte-addressable and at startup
     the first 80 bytes hold these 10 doubles, 8 bytes each (IEEE 754, big-endian like the rest of our
@@ -139,13 +140,17 @@ comments (`;` or `//`) ignored.
 - Effective address = offset + base register.
 - At startup memory holds the 10 doubles of clarification 12 at addresses 0-79 (before
   `config.memory_preload` is applied on top).
-- Cache: fully associative, starts empty, LRU replacement, write-back with write-allocate
-  (our choice; justify it in the report: fewer memory writes in loops).
+- Cache: fully associative, starts empty, LRU replacement, **write-through with write-allocate**
+  (our choice; justify it in the report): a store writes the cache block AND memory in its write cycle;
+  a store miss first brings the block into the cache. No dirty bits, so an evicted block is simply
+  replaced (memory is already up to date). Why: simpler, and memory always shows the newest value,
+  which the evaluators check byte by byte after a store (clarification 12).
 - Two loads/stores may access the cache in the same cycle when they do not clash (clarification 3).
   block number = address // block_size. A hit means the block is in the cache.
   An access spanning two blocks counts as two block accesses (times added).
-- **Load/store time** = its own latency (address calculation) + cache time
-  (hit latency on a hit; hit latency + miss penalty on a miss), for each block touched.
+- **Load/store time in Tomasulo (TA's ruling, 8 Dec)** = **cache time only**: hit latency on a hit;
+  hit latency + miss penalty on a miss, for each block touched. The configured latency of LW/LD/L.D and
+  SW/SD/S.D is **not** added in Tomasulo; it is used only by the regular pipeline (its EX cycles).
 - **Address clashes (must match Lecture 13 Part 2, slide 25, clarification 2; Member 3 verifies):** the address is computed **at issue**, in program
   order, so the base register must be ready at issue (otherwise the load/store stalls at the head of
   the queue). A load is not issued while an earlier unfinished **store** has the same address. A store
@@ -174,8 +179,9 @@ and redirect the issue unit to the correct instruction.
 - **Structural hazards (detection hardware assumed):** only one instruction in MEM and one in WB per
   cycle; on a conflict the **oldest goes first** and the younger stalls in ID (same rule as our CDB).
   This also keeps writes to the same register in order (WAW, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2).
-- **MEM time for loads/stores** = the same cache time as in Tomasulo (hit latency, + miss penalty on a
-  miss), using the real cache, so the cache panel works in this mode too.
+- **Loads/stores in regular mode:** EX lasts the configured L.D/S.D latency (address calculation,
+  1 cycle by default); **MEM** lasts the same cache time as in Tomasulo (hit latency, + miss penalty on
+  a miss), using the real cache, so the cache panel works in this mode too.
 - **Branches:** not run in regular mode, so no prediction or flush here. <!-- changed: TA's answer -->
 - Output: the stage table (instruction rows, cycle columns), **plus the register files, cache and
   memory** for the current cycle. So `core/pipeline.py` **uses** `RegisterFiles`, `Memory` and `Cache`
@@ -234,9 +240,10 @@ and redirect the issue unit to the correct instruction.
   `value_to_bytes(value, opcode) -> bytes`, `bytes_to_value(data, opcode)`, `store_value(addr, value, opcode)`
   (used by the memory window to preload typed values). Out-of-range address → `ValueError` with a clear message.
 - **cache** (M4): `access(addr, size, is_write, data=None) -> (data_or_None, cache_cycles, results)` where
-  `results` is a list like `[(block_number, "hit"), (block_number, "miss")]`. Fills from / writes back to
-  memory itself. Loads/stores call it **when they start executing**; total time =
-  `config.latency_of(opcode) + cache_cycles`.
+  `results` is a list like `[(block_number, "hit"), (block_number, "miss")]`. Fills blocks from memory
+  itself. `write(addr, data)` is a store's real write in its write cycle: updates the cached block and
+  memory together (write-through), not counted as a hit/miss. Loads/stores call it **when they start executing**; in Tomasulo their total time =
+  `cache_cycles` only (TA's ruling; the opcode latency is not added).
 - **stations** (M2): `has_free(kind, cycle) -> bool`,
   `accept(record, vj, vk, qj, qk, cycle) -> tag`, `ready_results(cycle) -> [(record, tag, value)]`
   (only those with `exec_end < cycle`), `release(tag, cycle)`.
@@ -332,7 +339,7 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    the same cycles (clarification 3).
 5. **Execution:** start when ready (as in Member 2 step 3; loads execute behind an unresolved branch,
    the CDB holds back their write; a **store** must not write memory while `branch.can_execute` is False): call
-   `cache.access` at start, `remaining = latency_of(op) + cache_cycles`; loads keep the read data and
+   `cache.access` at start, `remaining = cache_cycles` (TA: cache time only); loads keep the read data and
    convert it with `bytes_to_value`; stores write in `write_result` the cycle after `exec_end` (no CDB),
    then free. Implement `ready_results` / `release` for loads (freed from `cycle + 1`), and `flush`.
    *Test:* with a fake cache returning hit/miss, a miss load takes latency + hit + penalty cycles.
@@ -360,8 +367,9 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
    tags inside saved checkpoints.
    *Test:* checkpoint, set Qi, broadcast an older tag, restore: no finished tag comes back.
 4. **Cache** (`core/cache.py`, `Cache(Component)`): `config.num_cache_blocks` slots (valid, tag = block
-   number, dirty, data bytes, last used cycle); `access()` per block touched: hit → hit latency; miss →
-   hit latency + penalty, fill the block from memory, evict LRU (write back if dirty).
+   number, data bytes, last used cycle; no dirty bit); `access()` per block touched: hit → hit latency;
+   miss → hit latency + penalty, fill the block from memory, evict LRU (nothing to write back:
+   write-through).
    *Test:* the brief's loop addresses 0, 8, 16, 24 with block size 16 give miss, hit, miss, hit;
    an access at 12 with size 8 touches two blocks.
 5. **Panels:** `gui/panels/registers_panel.py` (two tables: register, value, Qi; editable before the run;

@@ -1,0 +1,6 @@
+; Test 1: RAW chain, two loads running at once, cache misses, store. Runs in BOTH modes. No preload needed.
+L.D F2, 8(R0)        ; F2 = 2.00 (block 0: miss)
+L.D F4, 16(R0)       ; F4 = 3.00 (block 1: miss)
+MUL.D F6, F2, F4     ; F6 = 6.00 (waits for both loads)
+ADD.D F8, F6, F2     ; F8 = 8.00 (waits for MUL.D)
+S.D F8, 32(R0)       ; memory 32-39 = 8.00 (was 5.00)
