@@ -1,12 +1,13 @@
 # Demo of Member 1's part before integration: python demo_p1.py
 # Opens the real main window with the brief's example loop loaded and runs the REAL parser, issue unit,
-# stations, CDB, load/store buffers and memory. The registers and branch unit (Member 4) are small
-# stand-ins until their code is merged; the cache stand-in is Member 3's DemoCache.
+# registers, memory, cache, stations, load/store buffers and CDB. Only the branch unit (Member 4) is a
+# small stand-in until core/branch.py is merged.
 # "Load program" works too: pick any .txt program (a bad line shows the parser's error message).
 # Owner: Member 1
 
 import os  # Path to the example program
 
+from core.cache import Cache  # Member 4: fully associative cache
 from core.cdb import CDB  # Member 2: one broadcast per cycle, oldest first
 from core.config import Config  # Latencies, station sizes, register preload
 from core.engine import Component, Engine  # Real cycle loop
@@ -14,53 +15,11 @@ from core.issue import IssueUnit  # Member 1: the REAL issue unit
 from core.load_store import LoadStoreBuffers  # Member 3: buffers and address clashes
 from core.memory import Memory  # Member 3: memory with the 10 default doubles
 from core.parser import parse_program  # Member 1: the REAL parser
+from core.registers import RegisterFiles  # Member 4: R0-R31, F0-F31 with Qi and checkpoints
 from core.stations import ReservationStations  # Member 2: A, M and I stations
-from demo_p3 import DemoCache  # Member 3's cache stand-in (first touch of a block misses)
 from gui.main_window import MainWindow  # The real GUI
 
 EXAMPLE = os.path.join(os.path.dirname(__file__), "tests", "programs", "example_loop.txt")  # The brief's loop
-
-
-class DemoRegisters(Component):  # Stand-in for Member 4's register files (same method names)
-    def __init__(self, engine):
-        super().__init__(engine)
-        self.regs = {}  # name -> {"value", "qi"}
-        for i in range(32):
-            self.regs[f"R{i}"] = {"value": engine.config.int_registers.get(f"R{i}", 0), "qi": None}
-            self.regs[f"F{i}"] = {"value": engine.config.fp_registers.get(f"F{i}", 0.0), "qi": None}
-        self.checkpoints = {}  # id -> {register: qi} saved when a branch issues
-        self.next_id = 1
-
-    def read(self, reg):  # -> (value, qi)
-        if reg == "R0":  # Always 0 and ready
-            return 0, None
-        return self.regs[reg]["value"], self.regs[reg]["qi"]
-
-    def set_qi(self, reg, tag):  # Renaming at issue
-        if reg != "R0":
-            self.regs[reg]["qi"] = tag
-
-    def on_cdb(self, tag, value):  # Registers waiting for this tag take the value
-        for entry in self.regs.values():
-            if entry["qi"] == tag:
-                entry["value"], entry["qi"] = value, None
-        for saved in self.checkpoints.values():  # A restore must not bring back a finished tag
-            for reg, qi in saved.items():
-                if qi == tag:
-                    saved[reg] = None
-
-    def checkpoint(self):  # Branch issued: save every Qi
-        cid = self.next_id
-        self.next_id += 1
-        self.checkpoints[cid] = {reg: entry["qi"] for reg, entry in self.regs.items()}
-        return cid
-
-    def restore(self, cid):  # Misprediction: Qi table back to the branch's issue
-        for reg, qi in self.checkpoints.pop(cid).items():
-            self.regs[reg]["qi"] = qi
-
-    def drop_checkpoint(self, cid):  # Correct prediction: not needed any more
-        self.checkpoints.pop(cid, None)
 
 
 class DemoBranch(Component):  # Stand-in for Member 4's branch unit: one B station + one 2-bit counter
@@ -128,9 +87,9 @@ class DemoBranch(Component):  # Stand-in for Member 4's branch unit: one B stati
 
 
 def build(engine):  # Same order as core/simulator.py will use (CLAUDE.md); called again on Reset
-    engine.add_component("registers", DemoRegisters(engine))
+    engine.add_component("registers", RegisterFiles(engine))
     engine.add_component("memory", Memory(engine))
-    engine.add_component("cache", DemoCache(engine))
+    engine.add_component("cache", Cache(engine))
     engine.add_component("stations", ReservationStations(engine))
     engine.add_component("load_store", LoadStoreBuffers(engine))
     engine.add_component("branch", DemoBranch(engine))
