@@ -27,7 +27,9 @@ class BufferEntry:  # One row of the load or store buffer table
         self.free_from = free_from  # First cycle this row may accept a new instruction
 
 
-MAX_MEMORY_OPS = 2  # TA clarification: at most two loads/stores execute at the same time (assumed to use different blocks)
+# Limit turned OFF: any number of non-clashing loads/stores may execute at the same time (clashes are still
+# stopped at issue by has_clash). To limit them to 2 again, uncomment this line and the 4 marked lines in execute.
+# MAX_MEMORY_OPS = 2  # At most two loads/stores execute at the same time (assumed to use different blocks)
 
 # Lecture 13 writes LD F0 / SD F1 (old notation for a double): with an F register the bytes are a float, not an integer
 FP_FORMAT_OF = {"LD": "L.D", "SD": "S.D", "LW": "L.S", "SW": "S.S"}  # Integer opcode -> float opcode of the same size
@@ -140,16 +142,16 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
         entry.record.exec_start = cycle  # Shown in the "Execute" column of the status table
 
     # Each cycle: start ready rows, count down running ones
-    def execute(self, cycle):  # Phase 2: start ready loads/stores (max 2 at a time) and count down the running ones
+    def execute(self, cycle):  # Phase 2: start every ready load/store and count down the running ones
         entries = self.loads + self.stores  # Every row
-        running = sum(1 for e in entries if e.busy and e.remaining is not None and e.remaining > 0)  # Using memory now.add 1 for every row e that is busy, has started, and isn't finished
+        # running = sum(1 for e in entries if e.busy and e.remaining is not None and e.remaining > 0)  # [limit] Using memory now.add 1 for every row e that is busy, has started, and isn't finished
         ready = [e for e in entries if e.busy and e.remaining is None and self._can_start(e, cycle)]  # Can start now.list of rows waiting to start and are allowed
-        ready.sort(key=lambda e: e.record.issue_no)  # Oldest first gets a free memory slot. smaller issue no is older
+        ready.sort(key=lambda e: e.record.issue_no)  # Oldest first (they start in program order). smaller issue no is older
         for entry in ready:
-            if running >= MAX_MEMORY_OPS:  # Both memory slots taken: the rest wait for a later cycle
-                break
+            # if running >= MAX_MEMORY_OPS:  # [limit] Both memory slots taken: the rest wait for a later cycle
+            #     break  # [limit]
             self._start(entry, cycle)
-            running += 1
+            # running += 1  # [limit]
         for entry in entries:  # Count down every running row (including those just started)
             if entry.busy and entry.remaining is not None and entry.remaining > 0:
                 entry.remaining -= 1  # One more cycle of execution done

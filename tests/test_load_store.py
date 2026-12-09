@@ -217,14 +217,16 @@ class TestExecutionStep5(unittest.TestCase):  # Step 5: execution timing, result
         self.assertEqual([call[0] for call in cache.calls], ["access", "write"])  # One counted access, then one write
         self.assertEqual(cache.calls[1], ("write", 16, bytes([0x40, 0x18, 0, 0, 0, 0, 0, 0])))  # 6.0 written at 16
 
-    def test_at_most_two_memory_operations(self):  # Three ready loads: only two run at a time
+    def test_no_limit_on_memory_operations(self):  # Limit turned off: every ready load/store starts at once
         buffers, engine = make_buffers()
-        records = [make_record(n, "L.D", dest="F0") for n in (1, 2, 3)]
-        for n, record in enumerate(records):
-            buffers.accept(record, 8 * n, None, None, 1)
-        for cycle in range(1, 5):
+        records = [make_record(n, "L.D", dest="F0") for n in (1, 2, 3)]  # Three loads...
+        records.append(make_record(4, "S.D", src1="R0", src2="F2"))  # ...and a store, all at different addresses
+        for n, record in enumerate(records[:3]):
+            buffers.accept(record, 8 * n, None, None, 1)  # Addresses 0, 8, 16
+        buffers.accept(records[3], 40, 1.0, None, 1)  # Address 40, value ready
+        for cycle in range(1, 4):
             run_cycle(buffers, engine, cycle)
-        self.assertEqual([r.exec_start for r in records], [2, 2, 3])  # Third waits until both finish (they end in 2)
+        self.assertEqual([r.exec_start for r in records], [2, 2, 2, 2])  # All four start in cycle 2
 
     def test_load_executes_behind_unresolved_branch(self):  # TA (8 Dec): execute yes, write waits (the CDB holds it)
         buffers, engine = make_buffers()
