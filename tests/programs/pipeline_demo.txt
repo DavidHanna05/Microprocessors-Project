@@ -1,0 +1,8 @@
+; Regular pipeline demo (Member 5). Default settings: hit latency 1, miss penalty 10.
+L.D F0, 0(R0)      ; miss (block 0): F0 = 4.00, MEM busy 11 cycles (hit 1 + penalty 10)
+L.D F2, 8(R0)      ; same block: hit, F2 = 2.00 (waits in ID until MEM is free)
+MUL.D F4, F0, F2   ; load-use: one stall in ID, F4 = 8.00
+ADD.D F6, F4, F0   ; waits for the last M stage, F6 = 12.00
+S.D F6, 16(R0)     ; value forwarded into MEM: bytes 16-23 become 12.00
+DIV.D F8, F0, F2   ; F8 = 2.00
+DIV.D F10, F2, F2  ; divider is pipelined: enters D1 one cycle after the first DIV.D, F10 = 1.00

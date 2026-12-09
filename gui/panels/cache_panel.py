@@ -1,2 +1,86 @@
-# Cache blocks table and hit/miss counter.
+# Cache slots table plus hit/miss counters.
 # Owner: Member 4
+# Preview without the rest of the program: python -m gui.panels.cache_panel
+
+import struct  # Only used by the preview to make example bytes
+import tkinter as tk  # Python's built-in GUI library
+from tkinter import ttk  # Treeview: the table widget
+
+from gui.panel import ACCENT, ROW_BUSY, Panel, apply_theme  # Shared base class and pink theme
+
+# Table columns: (column id, heading, width in pixels)
+COLUMNS = [("slot", "Slot", 45), ("valid", "Valid", 50), ("block", "Block", 55),
+           ("addresses", "Addresses", 85), ("data", "Data (hex)", 560), ("last_used", "Last used", 75)]
+
+
+class CachePanel(Panel):  # Shows core/cache.py: counters and every slot
+    def __init__(self, master):
+        super().__init__(master)  # Pink Panel frame inside the main window
+        self.summary = tk.Label(self, text="No cache", anchor="w", fg=ACCENT, font=("Consolas", 11, "bold"))  # Counters line
+        self.summary.pack(fill="x", padx=4, pady=(2, 0))
+        self.last_access = tk.Label(self, text="", anchor="w", font=("Consolas", 10))  # Last access line
+        self.last_access.pack(fill="x", padx=4, pady=(0, 2))
+        frame = tk.Frame(self)  # Holds the table and its scrollbars
+        frame.pack(fill="both", expand=True, padx=4, pady=2)
+        keys = [key for key, heading, width in COLUMNS]  # Column ids for the Treeview
+        self.table = ttk.Treeview(frame, columns=keys, show="headings", height=6)  # "headings": no tree column
+        for key, heading, width in COLUMNS:  # Title and width of each column
+            anchor = "w" if key == "data" else "center"  # Hex bytes read best from the left
+            self.table.heading(key, text=heading)
+            self.table.column(key, width=width, minwidth=width, anchor=anchor, stretch=(key == "data"))
+        self.table.tag_configure("valid", background=ROW_BUSY)  # Slots holding a block get a pink row
+        xscroll = ttk.Scrollbar(frame, orient="horizontal", command=self.table.xview)  # Long hex rows
+        yscroll = ttk.Scrollbar(frame, orient="vertical", command=self.table.yview)  # Many slots
+        self.table.configure(xscrollcommand=xscroll.set, yscrollcommand=yscroll.set)  # Table and bars move together
+        self.table.grid(row=0, column=0, sticky="nsew")  # Table fills the frame
+        yscroll.grid(row=0, column=1, sticky="ns")  # Vertical bar on the right
+        xscroll.grid(row=1, column=0, sticky="ew")  # Horizontal bar underneath
+        frame.rowconfigure(0, weight=1)  # The table takes the extra space
+        frame.columnconfigure(0, weight=1)
+
+    def render(self, snapshot):  # Called by the main window after every Next/Previous/Run/Reset
+        for item in self.table.get_children():  # Remove last cycle's rows
+            self.table.delete(item)
+        cache = snapshot.get("components", {}).get("cache")  # This panel's part of the snapshot
+        if cache is None:  # No cache in this snapshot (e.g. a mode not ready yet)
+            self.summary.config(text="No cache")
+            self.last_access.config(text="")
+            return
+        self.summary.config(text="Hits: " + str(cache["hits"]) + "   Misses: " + str(cache["misses"])
+                            + "   Blocks: " + str(cache["num_slots"]) + " x " + str(cache["block_size"]) + " bytes")
+        parts = ["block " + str(block) + " " + kind for block, kind in cache["last_results"]]  # e.g. "block 1 miss"
+        self.last_access.config(text="Last access: " + ", ".join(parts) if parts else "")  # Empty if none yet
+        for slot in cache["slots"]:  # One row per slot, in slot order
+            if slot["valid"]:  # Slot holds a block
+                values = (slot["slot"], "Yes", slot["block"], str(slot["start"]) + "-" + str(slot["end"]),
+                          self._hex(slot["bytes"]), slot["last_used"])
+                tags = ["valid"]  # Pink row
+            else:  # Empty slot
+                values = (slot["slot"], "No", "-", "-", "-", slot["last_used"])
+                tags = []
+            self.table.insert("", "end", values=values, tags=tags)  # Add the line at the bottom
+
+    def _hex(self, data):  # Bytes as hex, 8 per group (one double per group), e.g. "40 10 00 ...  40 00 ..."
+        groups = []  # One text per 8 bytes
+        for i in range(0, len(data), 8):  # Start of each group
+            groups.append(" ".join(f"{b:02X}" for b in data[i:i + 8]))  # Two hex digits per byte
+        return "  ".join(groups)  # Two spaces between groups
+
+
+def preview_snapshot():  # Fake snapshot: block 0 (4.0, 2.0) cached, second slot empty
+    data = list(struct.pack(">d", 4.0) + struct.pack(">d", 2.0))  # Addresses 0-15 at startup
+    return {"cycle": 3, "components": {"cache": {
+        "block_size": 16, "num_slots": 2, "hits": 1, "misses": 1, "last_results": [[0, "hit"]],
+        "slots": [{"slot": 0, "valid": True, "block": 0, "start": 0, "end": 15, "bytes": data, "last_used": 2},
+                  {"slot": 1, "valid": False, "block": None, "start": None, "end": None,
+                   "bytes": [0] * 16, "last_used": 0}]}}}
+
+
+if __name__ == "__main__":  # Only runs when this file is started directly (the preview), not on import
+    root = tk.Tk()  # The preview window
+    apply_theme(root)  # Same pink look as the main window
+    root.title("Cache panel preview (fake snapshot)")
+    panel = CachePanel(root)
+    panel.pack(fill="both", expand=True, padx=6, pady=6)
+    panel.render(preview_snapshot())  # Draw the fake cycle
+    root.mainloop()  # Keep the window open until it is closed

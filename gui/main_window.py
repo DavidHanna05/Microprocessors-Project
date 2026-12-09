@@ -4,11 +4,18 @@
 import tkinter as tk  # Python's built-in GUI library
 from tkinter import filedialog, messagebox  # File picker and pop-up messages
 
+from core.config import Config  # Settings used before any program is loaded
+from core.engine import Engine  # Rebuilds a fresh Tomasulo run when switching back
+from core.pipeline import make_pipeline_engine  # Member 5: regular pipeline engine
+from gui.config_dialog import ask_config  # Member 5: the Config button's dialog
 from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
 from gui.panels.program_panel import ProgramPanel  # Member 1
+from gui.panels.cache_panel import CachePanel  # Member 4
+from gui.panels.registers_panel import RegistersPanel  # Member 4
 from gui.panels.stations_panel import StationsPanel  # Member 2
 from gui.panels.buffers_panel import BuffersPanel  # Member 3
 from gui.panels.memory_window import MemoryWindow  # Member 3 (separate window, opened with the Memory button)
+from gui.panels.pipeline_window import PipelineWindow  # Member 5 (regular mode view)
 
 # The fixed panel grid: (row, column, title, owner). All panels are visible at once.
 SLOTS = [(0, 0, "Program & instruction status", "Member 1"),
@@ -29,8 +36,12 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.on_load = None  # Function(text) -> Engine, given by main.py once the parser exists
         self.mode = tk.StringVar(value="tomasulo")  # Which simulator is shown (clarification 6)
         self.memory_window = None  # Member 3's memory window, created by the Memory button
+        self.settings = Config()  # Config chosen with the Config button before a program is loaded
+        self.totals = {"tomasulo": None, "pipeline": None}  # Cycles of the last finished run in each mode
         self._make_top_bar()  # Buttons, cycle counter, mode switch
         self.panels = self._make_grid()  # Every panel, in its fixed slot
+        self.pipeline_panel = PipelineWindow(self)  # Shown instead of the grid in regular mode
+        self.pipeline_panel.registers.on_edit = self.preload_register  # Register preload works in regular mode too
 
     # ---------- building the window ----------
 
@@ -61,7 +72,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
             radio.pack(side="right", padx=4)  # Packed from the right edge
 
     def _make_grid(self):  # Places one panel per slot; returns the list of panels to render
-        grid = tk.Frame(self, bg=BACKGROUND)  # Holds all panels
+        grid = self.grid_frame = tk.Frame(self, bg=BACKGROUND)  # Holds all panels (kept to hide it in regular mode)
         grid.pack(fill="both", expand=True, padx=8, pady=(0, 8))  # Takes the rest of the window
         for column in range(2):  # Both columns share the extra width equally
             grid.columnconfigure(column, weight=1)
@@ -69,18 +80,24 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         for row, column, title, owner in SLOTS:
             box = tk.LabelFrame(grid, text=title, fg=ACCENT, padx=4, pady=4)  # Pink title above the slot
             box.grid(row=row, column=column, sticky="nsew", padx=4, pady=4)  # Fill the cell
-            panel = self._make_panel(box, owner)  # The real panel, or a placeholder
+            panel = self._make_panel(box, owner, title)  # The real panel, or a placeholder
             panel.pack(fill="both", expand=True)
             panels.append(panel)
         return panels
 
-    def _make_panel(self, box, owner):  # Real panels as members deliver them
+    def _make_panel(self, box, owner, title):  # Real panels as members deliver them
         if owner == "Member 1":
             return ProgramPanel(box)  # Code listing, instruction queue and status table
         if owner == "Member 2":
             return StationsPanel(box)  # Reservation stations and the CDB line
         if owner == "Member 3":
             return BuffersPanel(box)  # Load and store buffers
+        if title == "Register files":  # Member 4 owns two slots, so the title picks the panel
+            panel = RegistersPanel(box)  # R0-R31 and F0-F31
+            panel.on_edit = self.preload_register  # Edits before the run go to the config
+            return panel
+        if title == "Cache":  # Cache slots and hit/miss counters
+            return CachePanel(box)
         return PlaceholderPanel(box, "Coming soon (" + owner + ")")  # Not delivered yet
 
     # ---------- what the buttons do ----------
@@ -97,10 +114,23 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         if snapshot["finished"]:  # Every component is idle
             text = text + "  (finished)"
         self.cycle_label.config(text=text)
-        for panel in self.panels:  # Every panel draws its own part of the snapshot
+        in_pipeline = "pipeline" in snapshot["components"]  # Regular pipeline engine (Member 5)
+        self._show_view(in_pipeline)  # Pipeline view or the Tomasulo grid
+        if snapshot["finished"]:  # Remember this mode's total cycles for the comparison
+            self.totals["pipeline" if in_pipeline else "tomasulo"] = snapshot["cycle"]
+        self.pipeline_panel.show_totals(self.totals["tomasulo"], self.totals["pipeline"])
+        for panel in [self.pipeline_panel] if in_pipeline else self.panels:  # Only the visible panels draw
             panel.render(snapshot)
         if self._memory_window_open():  # The separate memory window follows the same cycle
             self.memory_window.render(snapshot)
+
+    def _show_view(self, in_pipeline):  # Regular mode shows the pipeline panel in place of the grid
+        if in_pipeline:
+            self.grid_frame.pack_forget()  # Hide the Tomasulo panels
+            self.pipeline_panel.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        else:
+            self.pipeline_panel.pack_forget()  # Hide the pipeline view
+            self.grid_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
     def _memory_window_open(self):  # True if the Memory window exists and was not closed by the user
         return self.memory_window is not None and self.memory_window.winfo_exists()
@@ -153,17 +183,54 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         with open(path, encoding="utf-8") as file:  # Read the whole program text
             text = file.read()
         try:
-            self.set_engine(self.on_load(text))  # Parse + build; shows cycle 0
+            engine = self.on_load(text)  # Parse + build
+            self._clear_totals()  # A new program: old totals do not apply
+            self.set_engine(engine)  # Shows cycle 0
         except ValueError as error:  # Parser errors, e.g. "Line 5: unknown opcode FOO"
             messagebox.showerror("Program error", str(error))
 
-    def open_config(self):  # The config dialog belongs to Member 5
-        messagebox.showinfo("Not ready yet", "The configuration dialog comes from Member 5.")
+    def preload_register(self, name, text):  # Clarification 11: the user preloads a register before the run
+        if self.engine is None:  # Nothing to preload into yet
+            return
+        if self.engine.cycle != 0:  # Only before the run (Reset first to change a preload)
+            messagebox.showinfo("Run already started", "Press Reset, then edit the register.")
+            return
+        if name.startswith("R"):  # Integer register: int value
+            self.engine.config.int_registers[name] = int(text)
+        else:  # FP register: float value
+            self.engine.config.fp_registers[name] = float(text)
+        self._clear_totals()  # Other values can change the run (e.g. loop counts)
+        self.engine.reset()  # Rebuilds the register file with the new preload
+        self.refresh()  # Show the new value
+
+    def open_config(self):  # Config button: latencies, station sizes and cache settings (Member 5)
+        base = self.engine.config if self.engine is not None else self.settings  # Settings in use now
+        config = ask_config(self, base)  # None if the user pressed Cancel
+        if config is None:
+            return
+        self.settings = config  # Also kept for the next program loaded
+        self._clear_totals()  # Old totals were measured with other settings
+        if self.engine is not None:  # Restart the loaded program with the new settings, at cycle 0
+            self.set_engine(Engine(config, self.engine.program, self.engine.build_components))
+
+    def _clear_totals(self):  # Forget both modes' totals (program, settings or preload changed)
+        self.totals = {"tomasulo": None, "pipeline": None}
 
     def change_mode(self):  # Clarification 6: switching mode resets the run; only one simulator runs
-        if self.mode.get() == "pipeline":  # Regular pipeline is Member 5's core/pipeline.py
-            messagebox.showinfo("Not ready yet", "Regular pipeline mode comes from Member 5.")
-            self.mode.set("tomasulo")  # Stay in Tomasulo mode for now
+        if self.engine is None:  # A mode needs a loaded program
+            messagebox.showinfo("No program", "Load a program first.")
+            self.mode.set("tomasulo")  # Back to the default mode
             return
-        if self.engine is not None:
-            self.reset()  # Fresh run in the chosen mode
+        config, program = self.engine.config, self.engine.program  # Same program and settings in both modes
+        try:
+            if self.mode.get() == "pipeline":  # Regular pipeline is Member 5's core/pipeline.py
+                self.tomasulo_build = self.engine.build_components  # Remember how to rebuild Tomasulo later
+                self.set_engine(make_pipeline_engine(config, program))  # New engine = fresh run at cycle 0
+            elif getattr(self, "tomasulo_build", None) is None:  # Started in regular mode: no Tomasulo run known
+                messagebox.showinfo("No Tomasulo run", "Load the program in Tomasulo mode first.")
+                self.mode.set("pipeline")  # Stay in regular mode
+            else:
+                self.set_engine(Engine(config, program, self.tomasulo_build))  # Fresh Tomasulo run at cycle 0
+        except (ValueError, ImportError) as error:  # e.g. DADDI/BNE are refused in regular mode
+            messagebox.showerror("Cannot switch mode", str(error))
+            self.mode.set("tomasulo")  # Stay in Tomasulo mode with the old run
