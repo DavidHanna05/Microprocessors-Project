@@ -11,12 +11,11 @@ from core.config import Config  # The settings object every part of the simulato
 from gui.panel import ACCENT, BACKGROUND  # Shared pink theme
 
 # Opcodes whose latency the user sets. Single precision (.S) is not required (clarification 9), so it is
-# not shown; its latencies stay as they are in the config.
+# not shown. Loads and stores are not shown either: in both modes they take only the cache time (TA's ruling),
+# so their latencies are never used. Hidden latencies stay as they are in the config.
 LATENCY_GROUPS = [
     ("Floating point", ["ADD.D", "SUB.D", "MUL.D", "DIV.D"]),
     ("Integer", ["ADDI", "SUBI", "DADDI", "DSUBI", "DSUB"]),
-    ("Loads (+ cache time)", ["LW", "LD", "L.D"]),
-    ("Stores (+ cache time)", ["SW", "SD", "S.D"]),
     ("Branches", ["BEQ", "BNE", "BEQZ", "BNEZ"]),
 ]
 

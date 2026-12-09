@@ -15,10 +15,8 @@ BRANCHES = ("BEQ", "BNE", "BEQZ", "BNEZ")  # Checked by opcode, so the test-only
 UNIT_LETTER = {OpType.FP_ADD: "A", OpType.FP_MUL: "M", OpType.FP_DIV: "D"}  # Stage names A1.., M1.., D1..
 STALL = "s"  # What a stalled cell shows (Tutorial 2 style)
 BUBBLE = "BUBBLE"  # TEST ONLY: placeholder for an integer slot. Takes one IF and one ID cycle, then leaves.
-# A branch's target address is computed in its ID cycle, so after a branch predicted taken nothing is fetched in
-# that cycle (one empty IF) and the target is fetched in the next one (team choice). False = fetch the target in the
-# branch's ID cycle, as in Tutorial 2 Exercise 1 part D.
-BUBBLE_AFTER_TAKEN_PREDICTION = True
+ADDRESS_CYCLES = 1  # EX of a load/store = the address add. Its memory time is only the cache time, as in Tomasulo
+# (TA's ruling): the configured LW/LD/L.D/SW/SD/S.D latency is not used in either mode.
 
 
 def compute_fp(opcode, x, y):  # Result of one FP operation
@@ -77,7 +75,6 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         self.mem_taken = set()  # Steps already reserved for MEM (a cache miss reserves all its cycles)
         self.last_memory_end = 0  # Last MEM step of the newest load/store (they use memory in order)
         self.predictor = TwoBitPredictor()  # One 2-bit counter (tests have one branch, clarification 7)
-        self.fetch_bubble = False  # True for one step after a branch predicted taken: nothing is fetched
         self.branch_log = []  # One line per resolved branch, for the window
 
     # ---------- one cycle ----------
@@ -103,13 +100,11 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
                         self._decode_branch(row)  # Outcome and prediction; the prediction picks what is fetched next
                 else:
                     row.cells[cycle] = STALL  # Waits in IF behind a stalled ID (or a branch waiting for its operands)
-        if (self.pc < len(self.engine.program) and not self.fetch_bubble
-                and not any(r.place == "IF" for r in self.rows)):
+        if self.pc < len(self.engine.program) and not any(r.place == "IF" for r in self.rows):
             row = Row(len(self.rows), self.engine.program[self.pc])  # Fetch the next instruction
             row.cells[cycle] = "IF"
             self.rows.append(row)
             self.pc += 1  # One fetch per cycle
-        self.fetch_bubble = False  # A bubble lasts one step only
 
     def _id_is_free(self):  # True if no instruction is in ID right now
         return not any(r.place == "ID" for r in self.rows)
@@ -126,9 +121,8 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         y = 0 if instruction.src2 is None else self._operand(row, instruction.src2)  # BEQZ/BNEZ compare with 0
         row.taken = branch_taken(instruction.opcode, x, y)  # Real outcome, known at the end of this cycle
         row.predicted = self.predictor.predict()  # Member 4's 2-bit counter decides what is fetched meanwhile
-        if row.predicted:
-            self.pc = instruction.target_index  # Fetch the target next
-            self.fetch_bubble = BUBBLE_AFTER_TAKEN_PREDICTION  # The target address is only known after this ID cycle
+        if row.predicted:  # A branch target buffer gives the target address in IF (Tutorial 2 Exercise 1 D),
+            self.pc = instruction.target_index  # so the target is fetched in this same cycle: no penalty if right
         # Predicted not taken: pc already points to the next instruction, fetched in this cycle
 
     def _resolve_branch(self, row):  # The step after its ID: compare outcome and prediction, flush if wrong
@@ -136,7 +130,7 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         row.resolved = True
         self.predictor.update(row.taken)  # The counter learns the real outcome (Lecture 3 state diagram)
         correct = row.taken == row.predicted
-        flushed = 0  # Wrong-path instructions removed (0 if the bubble meant nothing was fetched yet)
+        flushed = 0  # Wrong-path instructions removed
         if not correct:  # Wrong path fetched: only IF can hold it (in order, and the branch is still in ID)
             for younger in self.rows[row.number + 1:]:
                 younger.place = "FLUSHED"  # Never decoded, so it never writes a register or memory
@@ -155,7 +149,7 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             if not self._ready_before(self._producer(row, instruction.src1), start):
                 return False  # Base register not produced yet (e.g. LD R1 then L.D 0(R1)): stall
             self._prepare_memory(row)  # Address and cache time, counted once even if the instruction waits here
-        latency = self.engine.config.latency_of(instruction.opcode)  # Number of execute stages
+        latency = ADDRESS_CYCLES if is_memory else self.engine.config.latency_of(instruction.opcode)  # Execute stages
         mem = start + latency  # MEM right after the last execute stage
         mem_end = mem + row.cache_cycles - 1 if is_memory else mem  # A cache miss keeps MEM busy for all its cycles
         if instruction.op_type == OpType.STORE:  # A store never waits in ID (Lecture 3 FP timing figure):
