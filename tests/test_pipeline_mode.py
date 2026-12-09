@@ -99,13 +99,13 @@ class TestModeSwitch(unittest.TestCase):
         self.assertEqual(second.current()["components"]["pipeline"], first.current()["components"]["pipeline"])
 
     def test_unsupported_program_stays_in_tomasulo(self):
-        old = Engine(Config(), [ins(0, "DADDI", "R1", "R1", immediate=8)], fake_tomasulo_build)
+        old = Engine(Config(), [ins(0, "ADD.S", "F1", "F2", "F3")], fake_tomasulo_build)  # .S: not in regular mode
         self.window.set_engine(old)
         with mock.patch("gui.main_window.messagebox.showerror") as error:
             engine = self.switch("pipeline")
         self.assertIs(engine, old)  # The run was kept
         self.assertEqual(self.window.mode.get(), "tomasulo")
-        self.assertIn("DADDI", error.call_args[0][1])  # The message names the refused opcode
+        self.assertIn("ADD.S", error.call_args[0][1])  # The message names the refused opcode
 
     def load(self, text):  # What the Load program button does, with the file picker replaced
         self.window.on_load = lambda program_text: Engine(Config(), self.PROGRAM, fake_tomasulo_build)

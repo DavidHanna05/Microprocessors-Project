@@ -7,7 +7,7 @@ from unittest import mock  # Replaces pop-ups in the window test
 from core.config import Config  # Default settings
 from core.engine import Engine  # Real cycle loop
 from core.pipeline import build_pipeline  # Real regular pipeline
-from demo_p5 import DEFAULT_PROGRAM, read_program  # Demo-only program reader
+from demo_p5 import DEFAULT_PROGRAM, read_program  # The demo's program reader (Member 1's parser)
 
 
 class TestReadProgram(unittest.TestCase):
@@ -19,9 +19,9 @@ class TestReadProgram(unittest.TestCase):
         self.assertEqual((store.src1, store.src2, store.immediate, store.dest), ("R1", "F2", -8, None))
 
     def test_errors(self):
-        for text, message in [("DADDI R1, R1, #8", "Line 1: DADDI is not supported"),
-                              ("ADD.D F2, F40, F4", "Line 1: expected ADD.D Fd, Fs, Ft"),
-                              ("\nL.D F2, R1", "Line 2: expected L.D Fn, offset(Rn)")]:
+        for text, message in [("FOO F1", "Line 1: unknown opcode FOO"),  # Member 1's parser messages
+                              ("ADD.D F2, F40, F4", "Line 1: bad register 'F40'"),
+                              ("\nL.D F2, R1", "Line 2: bad memory operand 'R1'")]:
             with self.subTest(text=text):
                 with self.assertRaises(ValueError) as error:
                     read_program(text)

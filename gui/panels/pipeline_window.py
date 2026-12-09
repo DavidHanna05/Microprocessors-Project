@@ -8,6 +8,7 @@ from tkinter import ttk  # Treeview = a table widget
 from gui.panel import ACCENT, Panel  # Shared base class and pink theme
 from gui.panels.buffers_panel import cell_text  # Same cell format as Member 3's tables (4.00, "block 0 miss")
 from gui.panels.cache_panel import CachePanel  # Member 4: cache slots and hit/miss counters
+from gui.panels.program_panel import FLUSHED  # Member 1's grey for flushed instructions (same look in both modes)
 from gui.panels.registers_panel import RegistersPanel  # Member 4: R0-R31 and F0-F31
 
 CYCLE_WIDTH = 42  # Pixels per cycle column: room for "MEM"
@@ -42,6 +43,7 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         across.pack(side="bottom", fill="x")
         down.pack(side="right", fill="y")
         table.pack(side="left", fill="both", expand=True)
+        table.tag_configure("flushed", foreground=FLUSHED)  # Wrong-path rows after a mispredicted branch: greyed
         return table
 
     def _boxed(self, parent, title, panel_class):  # One of Member 4's panels inside a titled box
@@ -74,6 +76,8 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         components = snapshot["components"]
         pipeline = components.get("pipeline", {"rows": [], "stalls": 0})  # Empty if not in regular mode
         text = f"Regular pipeline   Cycle {snapshot['cycle']}   Stalls so far: {pipeline['stalls']}"
+        if pipeline.get("branches"):  # Only programs with branches: 2-bit counter and the last resolved branch
+            text += f"   Predictor: {pipeline['predictor']}   Last branch: {pipeline['branches'][-1]}"
         if snapshot["finished"]:
             text += "   (finished)"
         self.title.config(text=text)
@@ -95,7 +99,8 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         table.delete(*table.get_children())  # Remove the old rows
         for row in rows:
             stages = [row["cells"].get(cycle, "") for cycle in cycles]  # "IF", "ID", "s", ... or blank
-            table.insert("", "end", values=[row["instruction"], cell_text(row["cache"])] + stages)
+            table.insert("", "end", values=[row["instruction"], cell_text(row["cache"])] + stages,
+                         tags=["flushed"] if row.get("flushed") else [])  # Greyed if flushed
         for text in program[len(rows):]:  # Not fetched yet (e.g. everything at cycle 0): name only, empty cells
             table.insert("", "end", values=[text, ""] + [""] * len(cycles))
 

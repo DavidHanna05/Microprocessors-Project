@@ -9,7 +9,9 @@ from core.config import Config  # Real config: latencies, cache times
 from core.engine import Component, Engine  # Real cycle loop, so Previous/Next/Reset are tested too
 from core.instruction import Instruction  # Programs are built by hand (the parser is not merged yet)
 from core.memory import Memory  # Member 3's real memory
-from core.pipeline import BUBBLE, RegularPipeline  # The class under test, and the test-only integer placeholder
+from core.pipeline import BUBBLE, RegularPipeline, build_pipeline  # The class under test, and the test-only integer placeholder
+from core.parser import parse_program  # Member 1's parser: integer and branch tests are written as text
+from unittest import mock  # Switches BUBBLE_AFTER_TAKEN_PREDICTION off for one test
 
 
 class FakeRegisters(Component):  # TODO(Member 4): replace with core.registers.RegisterFiles when merged
@@ -219,10 +221,12 @@ class TestValues(unittest.TestCase):
         engine = run([ins(0, "DIV.D", "F2", "F4", "F6")], fp_registers={"F4": 1.0})
         self.assertEqual(engine.current()["components"]["registers"]["F2"], float("inf"))
 
-    def test_unsupported_opcode_is_refused(self):  # Integer ops and branches do not run in this mode
-        with self.assertRaises(ValueError) as error:
-            run([ins(0, "DADDI", "R1", "R1", immediate=8)])
-        self.assertIn("Line 1: DADDI", str(error.exception))
+    def test_unsupported_opcode_is_refused(self):  # Only SUPPORTED opcodes run; .S is not required (clarification 9)
+        for opcode in ("ADD.S", "SUB.S", "MUL.S", "DIV.S", "L.S", "S.S"):
+            with self.subTest(opcode=opcode):
+                with self.assertRaises(ValueError) as error:
+                    run([ins(0, "ADD.D", "F1", "F2", "F3"), ins(1, opcode, "F1", "F2", "F3")])
+                self.assertIn(f"Line 2: {opcode} is not supported", str(error.exception))
 
 
 class TestEngine(unittest.TestCase):
@@ -295,6 +299,209 @@ class TestTeamAnswers(unittest.TestCase):  # One test per answer in "Regular Pip
         self.assertEqual(stages(engine, 0), ["IF", "ID", "EX", "MEM", "WB"])
         self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # No s: right behind the store
         self.assertEqual(stages(engine, 2), ["IF", "ID", "A1", "MEM", "WB"])
+
+
+def run_text(text, counter=None, **config_values):  # Program text with Member 4's real registers, memory and cache
+    config_values.setdefault("cache_miss_penalty", 0)  # Timing tests: every access 1 cycle unless asked
+    engine = Engine(Config(**config_values), parse_program(text), build_pipeline)
+    if counter is not None:
+        engine.get("pipeline").predictor.counter = counter  # Start the 2-bit counter elsewhere than 11
+    engine.run()
+    return engine
+
+
+def reg(engine, name):  # Value of a register at the end of the run
+    return engine.get("registers").read(name)[0]
+
+
+def pipeline_of(engine):  # The pipeline's snapshot at the shown cycle
+    return engine.current()["components"]["pipeline"]
+
+
+class TestIntegerOps(unittest.TestCase):  # Integer ALU ops use the same rules as FP ops, with stages EX or EX1..EXn
+    def test_addi_forwarded_to_dependent_addi_no_stall(self):  # EX -> EX forwarding
+        engine = run_text("ADDI R1, R0, #5\nADDI R2, R1, #3")
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])
+        self.assertEqual(reg(engine, "R2"), 8)
+
+    def test_addi_to_load_address_no_stall(self):  # The address is computed in EX, so the base is forwarded there
+        engine = run_text("ADDI R1, R0, #8\nL.D F0, 0(R1)")
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])
+        self.assertEqual(reg(engine, "F0"), 2.0)  # Address 8 holds 2.0 at startup (clarification 12)
+
+    def test_load_to_load_address_one_stall(self):  # A loaded base register only exists after MEM
+        engine = run_text("LD R1, 80(R0)\nL.D F0, 0(R1)", memory_preload={87: 16})  # Bytes 80-87 = 16
+        self.assertEqual(reg(engine, "R1"), 16)
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "s", "EX", "MEM", "WB"])
+        self.assertEqual(reg(engine, "F0"), 3.0)  # Address 16 holds 3.0
+
+    def test_longer_integer_latency_uses_ex1_to_exn(self):  # Pipelined like the FP units
+        config = Config(cache_miss_penalty=0)
+        config.latencies["ADDI"] = 3
+        engine = Engine(config, parse_program("ADDI R1, R0, #1\nADDI R2, R1, #1"), build_pipeline)
+        engine.run()
+        self.assertEqual(stages(engine, 0), ["IF", "ID", "EX1", "EX2", "EX3", "MEM", "WB"])
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "s", "s", "EX1", "EX2", "EX3", "MEM", "WB"])  # After EX3
+
+    def test_dsub_and_32_bit_wrap(self):
+        engine = run_text("ADDI R1, R0, #10\nADDI R2, R0, #3\nDSUB R3, R2, R1\n"
+                          "ADDI R4, R0, #2147483647\nADDI R5, R4, #1")
+        self.assertEqual(reg(engine, "R3"), -7)  # 3 - 10
+        self.assertEqual(reg(engine, "R5"), -2147483648)  # ADDI keeps 32 bits: the largest int + 1 wraps
+
+    def test_r0_is_never_written_or_waited_for(self):
+        engine = run_text("ADDI R0, R0, #5\nADDI R1, R0, #1")
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # No RAW stall on R0
+        self.assertEqual((reg(engine, "R0"), reg(engine, "R1")), (0, 1))
+
+    def test_word_store_and_load_move_4_bytes(self):
+        engine = run_text("ADDI R1, R0, #-1\nSW R1, 100(R0)\nLW R2, 100(R0)")
+        memory = engine.get("memory")
+        self.assertEqual(memory.read_bytes(100, 5), bytes([0xFF, 0xFF, 0xFF, 0xFF, 0]))  # Only 4 bytes change
+        self.assertEqual(reg(engine, "R2"), -1)  # LW sign-extends
+
+
+class TestBranches(unittest.TestCase):  # Outcome known at the end of ID; 2-bit counter from Member 4 (starts at 11)
+    def test_branch_waits_in_if_for_alu_result(self):  # Tutorial 2 Ex 1 C: "F s D", the value is forwarded into ID
+        engine = run_text("ADDI R1, R0, #1\nBNEZ R1, END\nADD.D F2, F4, F4\nEND: ADD.D F6, F4, F4")
+        self.assertEqual(stages(engine, 1), ["IF", "s", "ID", "EX", "MEM", "WB"])
+
+    def test_branch_waits_twice_for_a_load(self):  # Loaded value only after MEM
+        engine = run_text("LD R1, 0(R0)\nBNEZ R1, END\nADD.D F2, F4, F4\nEND: ADD.D F6, F4, F4")
+        self.assertEqual(stages(engine, 1), ["IF", "s", "s", "ID", "EX", "MEM", "WB"])
+
+    def test_correct_prediction_no_flush(self):  # 11 predicts taken; one empty IF while the target is computed
+        engine = run_text("BEQ R0, R0, END\nADDI R5, R0, #7\nEND: ADDI R6, R0, #9")
+        rows = pipeline_of(engine)["rows"]
+        self.assertEqual([r["instruction"] for r in rows], ["BEQ R0, R0, END", "ADDI R6, R0, #9"])  # Target fetched, skipped line never
+        self.assertFalse(any(r["flushed"] for r in rows))
+        self.assertEqual(rows[1]["cells"], {3: "IF", 4: "ID", 5: "EX", 6: "MEM", 7: "WB"})  # Bubble in cycle 2
+        self.assertEqual((reg(engine, "R5"), reg(engine, "R6")), (0, 9))
+        self.assertEqual(pipeline_of(engine)["branches"], ["BEQ R0, R0, END: predicted taken, was taken"])
+
+    def test_wrong_prediction_flushes_and_writes_nothing(self):  # Counter 00 predicts not taken; BEQ R0, R0 is taken
+        for wrong in ("S.D F4, 0(R0)", "ADDI R5, R0, #7"):  # A store and an ALU op on the wrong path
+            with self.subTest(wrong=wrong):
+                engine = run_text(f"BEQ R0, R0, END\n{wrong}\nEND: ADDI R6, R0, #9", counter=0,
+                                  fp_registers={"F4": 1.0})
+                rows = pipeline_of(engine)["rows"]
+                self.assertEqual(rows[1]["cells"], {2: "IF"})  # Fetched during the branch's ID, then removed
+                self.assertTrue(rows[1]["flushed"])
+                self.assertEqual(rows[2]["cells"], {3: "IF", 4: "ID", 5: "EX", 6: "MEM", 7: "WB"})  # Target next
+                self.assertEqual(engine.get("memory").read_bytes(0, 8), struct.pack(">d", 4.0))  # Memory unchanged
+                self.assertEqual((reg(engine, "R5"), reg(engine, "R6")), (0, 9))  # Register unchanged
+                self.assertEqual(pipeline_of(engine)["branches"],
+                                 ["BEQ R0, R0, END: predicted not taken, was taken: mispredicted, 1 flushed"])
+
+    def test_loop_and_predictor_state(self):  # Outcomes T, T, N from 11: only the exit is mispredicted
+        engine = run_text("ADDI R1, R0, #3\nLOOP: SUBI R1, R1, #1\nBNEZ R1, LOOP\nADDI R2, R0, #1")
+        pipeline = pipeline_of(engine)
+        self.assertEqual(reg(engine, "R1"), 0)
+        self.assertEqual(reg(engine, "R2"), 1)  # The instruction after the loop runs once
+        self.assertEqual(pipeline["branches"][-1],
+                         "BNEZ R1, LOOP: predicted taken, was not taken: mispredicted, 0 flushed")  # Bubble: nothing fetched
+        self.assertEqual(pipeline["predictor"], "10 (weakly taken)")  # 11, 11, 11 -> 10 after the miss
+        engine.reset()
+        self.assertEqual(pipeline_of(engine)["predictor"], "11 (strongly taken)")  # Reset starts again from 11
+
+
+class TestTutorial2Exercise1(unittest.TestCase):  # Practice Assignment 2 (Winter 2026), Exercise 1, parts C and D
+    # Program below (not in tests/programs: it needs preloaded registers, and Member 1's test runs those files in
+    # Tomasulo mode). One instruction after the loop plays the "incorrect instruction". R2 = 0, R3 = 8: two
+    # iterations (the tutorial's R3 = R2 + 396 gives 99); the first one is what the tutorial shows. Latencies 1, MEM 1 cycle (no cache in the tutorial). Stage names: F=IF, D=ID, X=EX, M=MEM, W=WB.
+    # Derived from the rules row by row (NOT copied from the printed solution):
+    # LD: no hazards. DADDI R1: needs the loaded R1 -> 1 stall in ID. SD: waits in IF behind it; its R1 is forwarded
+    # into MEM 7. DADDI R2, DSUB: forwarded, no stalls. BNEZ: needs R4 in ID, DSUB's EX ends in 8 -> waits in IF
+    # in 8, ID 9 (outcome at the end of 9). Part C (predict not taken): the next line is fetched in 9 and flushed
+    # in 10; LD is fetched in 10. Part D (predict taken, our bubble): nothing fetched in 9, LD fetched in 10.
+    TEXT = ("LOOP: LD R1, 0(R2)\nDADDI R1, R1, #1\nSD R1, 0(R2)\nDADDI R2, R2, #4\nDSUB R4, R3, R2\n"
+            "BNEZ R4, LOOP\nDADDI R5, R5, #1")
+    COMMON = {
+        0: {1: "IF", 2: "ID", 3: "EX", 4: "MEM", 5: "WB"},
+        1: {2: "IF", 3: "ID", 4: "s", 5: "EX", 6: "MEM", 7: "WB"},
+        2: {3: "IF", 4: "s", 5: "ID", 6: "EX", 7: "MEM", 8: "WB"},
+        3: {5: "IF", 6: "ID", 7: "EX", 8: "MEM", 9: "WB"},
+        4: {6: "IF", 7: "ID", 8: "EX", 9: "MEM", 10: "WB"},
+        5: {7: "IF", 8: "s", 9: "ID", 10: "EX", 11: "MEM", 12: "WB"},
+    }
+    NEXT_LD = {10: "IF", 11: "ID", 12: "EX", 13: "MEM", 14: "WB"}
+    DERIVED_C = {**COMMON, 6: {9: "IF"}, 7: NEXT_LD}  # Row 6 = the flushed wrong-path instruction
+    DERIVED_D = {**COMMON, 6: NEXT_LD}
+
+    PRINTED_C = {**COMMON, 6: {9: "IF", 10: "s", 11: "s", 12: "s", 13: "s"}, 7: NEXT_LD}  # Printed rows, renamed
+    PRINTED_D = {**COMMON, 6: {9: "IF", 10: "ID", 11: "EX", 12: "MEM", 13: "WB"}}
+
+    # Every differing cell: (row, cycle, ours, printed). C: the printed table keeps the flushed instruction as
+    # "s" until 13; ours removes it (greyed row, no more cells). D: the printed table fetches the target in the
+    # branch's ID cycle; ours waits one cycle for the target address (BUBBLE_AFTER_TAKEN_PREDICTION).
+    DIFFERENCES_C = [(6, 10, "", "s"), (6, 11, "", "s"), (6, 12, "", "s"), (6, 13, "", "s")]
+    DIFFERENCES_D = [(6, 9, "", "IF"), (6, 10, "IF", "ID"), (6, 11, "ID", "EX"), (6, 12, "EX", "MEM"),
+                     (6, 13, "MEM", "WB"), (6, 14, "WB", "")]
+
+    def part(self, counter):  # Runs the exercise with the counter at `counter` (0 = predict not taken)
+        engine = Engine(Config(cache_miss_penalty=0, int_registers={"R2": 0, "R3": 8}),
+                        parse_program(self.TEXT), build_pipeline)
+        engine.get("pipeline").predictor.counter = counter
+        engine.run()
+        return pipeline_of(engine)["rows"]
+
+    @staticmethod
+    def differences(rows, printed):
+        found = []
+        for row in printed:
+            ours = rows[row]["cells"]
+            for cycle in sorted(set(ours) | set(printed[row])):
+                if ours.get(cycle, "") != printed[row].get(cycle, ""):
+                    found.append((row, cycle, ours.get(cycle, ""), printed[row].get(cycle, "")))
+        return found
+
+    def test_part_c_matches_derived_table(self):
+        rows = self.part(counter=0)
+        for row, expected in self.DERIVED_C.items():
+            self.assertEqual(rows[row]["cells"], expected, f"row {row}")
+        self.assertTrue(rows[6]["flushed"])
+
+    def test_part_c_differences_from_printed_solution(self):
+        self.assertEqual(self.differences(self.part(counter=0), self.PRINTED_C), self.DIFFERENCES_C)
+
+    def test_part_d_matches_derived_table(self):
+        rows = self.part(counter=3)
+        for row, expected in self.DERIVED_D.items():
+            self.assertEqual(rows[row]["cells"], expected, f"row {row}")
+        self.assertFalse(any(r["flushed"] for r in rows[:7]))  # First iteration predicted right: nothing flushed
+
+    def test_part_d_differences_from_printed_solution(self):
+        self.assertEqual(self.differences(self.part(counter=3), self.PRINTED_D), self.DIFFERENCES_D)
+
+    def test_part_d_without_bubble_matches_printed_solution(self):  # The one-constant switch, if the team wants it
+        with mock.patch("core.pipeline.BUBBLE_AFTER_TAKEN_PREDICTION", False):
+            self.assertEqual(self.differences(self.part(counter=3), self.PRINTED_D), [])
+
+
+class TestTutorial2Exercise2WithIntegerOps(unittest.TestCase):  # Exercise 2 with real integer ops for the "..."
+    # Each "..." is a DADDI on its own register (no dependency), so they now use EX, MEM and WB like in the printed
+    # table. Rule: one MEM per cycle, oldest first. Derived: ADD.D still waits once (MEM 10 is MUL.D's); the third
+    # DADDI's MEM would be 10 (MUL.D) then 11 (ADD.D), so it waits twice in ID; L.D waits in IF behind it.
+    TEXT = ("MUL.D F0, F4, F6\nDADDI R5, R5, #1\nDADDI R6, R6, #1\nADD.D F2, F4, F6\n"
+            "DADDI R7, R7, #1\nDADDI R8, R8, #1\nL.D F2, 0(R2)")
+    DERIVED = {
+        0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
+        1: {2: "IF", 3: "ID", 4: "EX", 5: "MEM", 6: "WB"},
+        2: {3: "IF", 4: "ID", 5: "EX", 6: "MEM", 7: "WB"},
+        3: {4: "IF", 5: "ID", 6: "s", 7: "A1", 8: "A2", 9: "A3", 10: "A4", 11: "MEM", 12: "WB"},
+        4: {5: "IF", 6: "s", 7: "ID", 8: "EX", 9: "MEM", 10: "WB"},
+        5: {7: "IF", 8: "ID", 9: "s", 10: "s", 11: "EX", 12: "MEM", 13: "WB"},
+        6: {8: "IF", 9: "s", 10: "s", 11: "ID", 12: "EX", 13: "MEM", 14: "WB"},
+    }
+
+    def test_simulator_matches_derived_table(self):
+        config = Config(cache_miss_penalty=0)
+        config.latencies.update({"MUL.D": 7, "ADD.D": 4})
+        engine = Engine(config, parse_program(self.TEXT), build_pipeline)
+        engine.run()
+        rows = pipeline_of(engine)["rows"]
+        for row, expected in self.DERIVED.items():
+            self.assertEqual(rows[row]["cells"], expected, f"row {row}")
 
 
 class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winter 2026), Exercise 2
