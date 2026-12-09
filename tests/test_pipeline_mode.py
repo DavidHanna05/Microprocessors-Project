@@ -107,11 +107,41 @@ class TestModeSwitch(unittest.TestCase):
         self.assertEqual(self.window.mode.get(), "tomasulo")
         self.assertIn("DADDI", error.call_args[0][1])  # The message names the refused opcode
 
-    def test_no_program_loaded(self):
-        self.window.engine = None
-        with mock.patch("gui.main_window.messagebox.showinfo"):
-            self.switch("pipeline")
+    def load(self, text):  # What the Load program button does, with the file picker replaced
+        self.window.on_load = lambda program_text: Engine(Config(), self.PROGRAM, fake_tomasulo_build)
+        with mock.patch("gui.main_window.filedialog.askopenfilename", return_value="prog.txt"), \
+                mock.patch("builtins.open", mock.mock_open(read_data=text)):
+            self.window.load_program()
+        return self.window.engine
+
+    def test_load_in_regular_mode_stays_in_regular_mode(self):
+        self.switch("pipeline")
+        engine = self.load("L.D F2, 0(R1)")
+        self.assertIn("pipeline", engine.current()["components"])  # A regular pipeline run, not Tomasulo
+        self.assertEqual(self.window.mode.get(), "pipeline")
+        self.assertEqual(engine.cycle, 0)
+
+    def test_load_in_tomasulo_mode_stays_in_tomasulo(self):
+        engine = self.load("L.D F2, 0(R1)")
+        self.assertNotIn("pipeline", engine.current()["components"])
         self.assertEqual(self.window.mode.get(), "tomasulo")
+
+    def test_load_unsupported_program_in_regular_mode_falls_back(self):
+        self.switch("pipeline")
+        with mock.patch("gui.main_window.make_pipeline_engine", side_effect=ValueError("Line 1: ADDI is not supported")), \
+                mock.patch("gui.main_window.messagebox.showerror") as error:
+            engine = self.load("ADDI R1, R0, #8")
+        self.assertNotIn("pipeline", engine.current()["components"])  # Shown in Tomasulo instead
+        self.assertEqual(self.window.mode.get(), "tomasulo")
+        self.assertIn("ADDI", error.call_args[0][1])  # The user is told why
+
+    def test_no_program_loaded(self):  # The mode can be picked first; the next Load program uses it
+        self.window.engine = None
+        self.switch("pipeline")
+        self.assertIsNone(self.window.engine)  # Nothing to run yet
+        self.assertEqual(self.window.mode.get(), "pipeline")  # The choice is kept
+        engine = self.load("L.D F2, 0(R1)")
+        self.assertIn("pipeline", engine.current()["components"])  # Loaded straight into regular mode
 
 
 if __name__ == "__main__":

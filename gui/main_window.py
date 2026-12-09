@@ -265,12 +265,24 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         with open(path, encoding="utf-8") as file:  # Read the whole program text
             text = file.read()
         try:
-            engine = self.on_load(text)  # Parse + build
-            self._clear_totals()  # A new program: old totals do not apply
-            self.file_label.config(text=os.path.basename(path))  # e.g. "t5_brief_loop.txt"
-            self.set_engine(engine)  # Shows cycle 0
+            engine = self.on_load(text)  # Parse + build (always a Tomasulo engine)
         except ValueError as error:  # Parser errors, e.g. "Line 5: unknown opcode FOO"
             messagebox.showerror("Program error", str(error))
+            return
+        self._clear_totals()  # A new program: old totals do not apply
+        self.file_label.config(text=os.path.basename(path))  # e.g. "t5_brief_loop.txt"
+        self.tomasulo_build = engine.build_components  # So switching to Tomasulo later can rebuild it
+        if self.mode.get() == "pipeline":  # The user is in regular mode: stay there
+            engine = self._pipeline_engine_for(engine)
+        self.set_engine(engine)  # Shows cycle 0
+
+    def _pipeline_engine_for(self, engine):  # Same program and settings in regular mode, if it can run there
+        try:
+            return make_pipeline_engine(engine.config, engine.program)
+        except ValueError as error:  # e.g. ADDI/BNE are refused in regular mode
+            messagebox.showerror("Cannot run in regular mode", str(error) + "\n\nShowing it in Tomasulo mode.")
+            self.mode.set("tomasulo")  # Fall back to Tomasulo with the same program
+            return engine
 
     def preload_register(self, name, text):  # Clarification 11: the user preloads a register before the run
         if self.engine is None:  # Nothing to preload into yet
@@ -300,9 +312,7 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         self.totals = {"tomasulo": None, "pipeline": None}
 
     def change_mode(self):  # Clarification 6: switching mode resets the run; only one simulator runs
-        if self.engine is None:  # A mode needs a loaded program
-            messagebox.showinfo("No program", "Load a program first.")
-            self.mode.set("tomasulo")  # Back to the default mode
+        if self.engine is None:  # No program yet: just remember the mode; Load program will use it
             return
         config, program = self.engine.config, self.engine.program  # Same program and settings in both modes
         try:

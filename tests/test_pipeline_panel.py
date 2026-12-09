@@ -66,9 +66,9 @@ class TestPipelinePanel(unittest.TestCase):
         memory = self.table_rows(self.panel.memory_table)
         self.assertEqual(memory[0], ["0-7", "40 10 00 00 00 00 00 00", "4.00"])  # Bytes and the double
 
-    def test_cycle_0_is_empty(self):
+    def test_cycle_0_lists_the_program_with_no_stages(self):  # After loading, the instructions show at once
         self.panel.render(self.engine.current())
-        self.assertEqual(self.table_rows(self.panel.stage_table), [])
+        self.assertEqual(self.table_rows(self.panel.stage_table), [["L.D F0,0(R1)", ""], ["ADD.D F2,F0,F4", ""]])
         self.assertIn("Cycle 0", self.panel.title.cget("text"))
 
 

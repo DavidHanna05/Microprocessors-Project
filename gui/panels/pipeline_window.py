@@ -77,12 +77,12 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         if snapshot["finished"]:
             text += "   (finished)"
         self.title.config(text=text)
-        self._fill_stages(pipeline["rows"], snapshot["cycle"])
+        self._fill_stages(pipeline["rows"], pipeline.get("program", []), snapshot["cycle"])
         self.registers.render(snapshot)  # Member 4's panel copies the register files
         self.cache.render(snapshot)  # Member 4's panel copies the cache
         self._fill_memory(components.get("memory"))
 
-    def _fill_stages(self, rows, last_cycle):  # One row per instruction, one column per cycle 1..last_cycle
+    def _fill_stages(self, rows, program, last_cycle):  # One row per instruction, one column per cycle
         table = self.stage_table
         cycles = list(range(1, last_cycle + 1))  # Column numbers of the cycles simulated so far
         table["columns"] = [key for key, _, _ in FIXED_COLUMNS] + [str(c) for c in cycles]
@@ -96,6 +96,8 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         for row in rows:
             stages = [row["cells"].get(cycle, "") for cycle in cycles]  # "IF", "ID", "s", ... or blank
             table.insert("", "end", values=[row["instruction"], cell_text(row["cache"])] + stages)
+        for text in program[len(rows):]:  # Not fetched yet (e.g. everything at cycle 0): name only, empty cells
+            table.insert("", "end", values=[text, ""] + [""] * len(cycles))
 
     def _fill_memory(self, memory):  # Same rows as Member 3's memory window: 8 bytes per row
         table = self.memory_table

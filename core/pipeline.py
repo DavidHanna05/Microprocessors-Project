@@ -223,7 +223,8 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
                       "cache": row.cache_result}  # Hit/miss of a load/store (None for FP ops)
                      for row in self.rows],
             "stalls": sum(cell == STALL for row in self.rows for cell in row.cells.values()),  # Total s cells
-        }
+            "program": [str(instruction) for instruction in self.engine.program],  # Every instruction, so the
+        }                                                   # table lists them all from cycle 0 (not yet fetched = empty)
 
 
 def build_pipeline(engine):  # Registers the components of regular mode (same names as in Tomasulo mode)
