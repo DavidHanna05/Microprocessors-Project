@@ -5,6 +5,7 @@ import tkinter as tk  # Python's built-in GUI library
 from tkinter import filedialog, messagebox  # File picker and pop-up messages
 
 from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
+from gui.panels.program_panel import ProgramPanel  # Member 1
 from gui.panels.stations_panel import StationsPanel  # Member 2
 from gui.panels.buffers_panel import BuffersPanel  # Member 3
 from gui.panels.memory_window import MemoryWindow  # Member 3 (separate window, opened with the Memory button)
@@ -74,6 +75,8 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         return panels
 
     def _make_panel(self, box, owner):  # Real panels as members deliver them
+        if owner == "Member 1":
+            return ProgramPanel(box)  # Code listing, instruction queue and status table
         if owner == "Member 2":
             return StationsPanel(box)  # Reservation stations and the CDB line
         if owner == "Member 3":
