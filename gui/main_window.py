@@ -9,6 +9,7 @@ from core.engine import Engine  # Rebuilds a fresh Tomasulo run when switching b
 from core.pipeline import make_pipeline_engine  # Member 5: regular pipeline engine
 from gui.config_dialog import ask_config  # Member 5: the Config button's dialog
 from gui.panel import ACCENT, BACKGROUND, TEXT, TITLE_FONT, PlaceholderPanel, apply_theme  # Shared pink theme
+from gui.panels.program_panel import ProgramPanel  # Member 1
 from gui.panels.cache_panel import CachePanel  # Member 4
 from gui.panels.registers_panel import RegistersPanel  # Member 4
 from gui.panels.predictor_panel import PredictorPanel  # Member 4
@@ -86,6 +87,8 @@ class MainWindow(tk.Tk):  # The one window of the simulator
         return panels
 
     def _make_panel(self, box, owner, title):  # Real panels as members deliver them
+        if owner == "Member 1":
+            return ProgramPanel(box)  # Code listing, instruction queue and status table
         if owner == "Member 2":
             return StationsPanel(box)  # Reservation stations and the CDB line
         if owner == "Member 3":
