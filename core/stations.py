@@ -4,7 +4,7 @@
 import math  # math.inf and math.nan: results of dividing by zero
 
 from core.engine import Component  # Base class: gives us self.engine and the phase methods
-from core.instruction import INT_RESULT_BITS, StationKind, make_tag, wrap_int  # Kinds, tags, integer width
+from core.instruction import INT_REGISTER_OPS, INT_RESULT_BITS, StationKind, make_tag, wrap_int  # Kinds, tags, integer width
 
 # The station kinds this file owns (loads/stores belong to Member 3, branches to Member 5)
 MY_KINDS = [StationKind.FP_ADD, StationKind.FP_MUL, StationKind.INT]
@@ -154,14 +154,15 @@ class ReservationStations(Component):  # All FP add, FP mul/div and integer stat
         return True  # Ready. Even behind an unresolved branch it may execute (TA): the CDB holds back its write
 
     def _compute(self, station):  # The value this instruction produces
-        if station.op in INT_RESULT_BITS:  # ADDI, SUBI, DADDI, DSUBI
-            return self._compute_int(station.op, station.vj, station.a)  # Register value and immediate
+        if station.op in INT_RESULT_BITS:  # ADDI, SUBI, DADDI, DSUBI, DSUB
+            second = station.vk if station.op in INT_REGISTER_OPS else station.a  # DSUB: register; others: immediate
+            return self._compute_int(station.op, station.vj, second)
         return self._compute_fp(station.op, station.vj, station.vk)  # ADD.D, SUB.D, MUL.D, DIV.D
 
-    def _compute_int(self, op, value, immediate):  # Integer ALU: register +/- immediate
+    def _compute_int(self, op, value, immediate):  # Integer ALU: register +/- immediate (or DSUB's second register)
         if op == "ADDI" or op == "DADDI":  # Add immediate
             result = value + immediate  # e.g. ADDI R1, R1, #8: R1 + 8
-        else:  # SUBI or DSUBI: subtract immediate
+        else:  # SUBI, DSUBI or DSUB: subtract
             result = value - immediate  # e.g. SUBI R1, R1, #8: R1 - 8
         return wrap_int(result, INT_RESULT_BITS[op])  # ADDI/SUBI use 32 bits, DADDI/DSUBI use 64
 
