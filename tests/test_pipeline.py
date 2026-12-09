@@ -11,7 +11,6 @@ from core.instruction import Instruction  # Programs are built by hand (the pars
 from core.memory import Memory  # Member 3's real memory
 from core.pipeline import BUBBLE, RegularPipeline, build_pipeline  # The class under test, and the test-only integer placeholder
 from core.parser import parse_program  # Member 1's parser: integer and branch tests are written as text
-from unittest import mock  # Switches BUBBLE_AFTER_TAKEN_PREDICTION off for one test
 
 
 class FakeRegisters(Component):  # TODO(Member 4): replace with core.registers.RegisterFiles when merged
@@ -354,6 +353,16 @@ class TestIntegerOps(unittest.TestCase):  # Integer ALU ops use the same rules a
         self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # No RAW stall on R0
         self.assertEqual((reg(engine, "R0"), reg(engine, "R1")), (0, 1))
 
+    def test_load_store_time_is_only_cache_time_like_tomasulo(self):  # TA's ruling: L.D/S.D latency not added
+        for opcode in ("L.D", "S.D", "LD", "SD", "LW", "SW"):
+            with self.subTest(opcode=opcode):
+                config = Config(cache_hit_latency=2, cache_miss_penalty=3)
+                config.latencies[opcode] = 5  # Ignored, as in Tomasulo
+                line = f"{opcode} {'F2' if '.' in opcode else 'R2'}, 0(R0)"
+                engine = Engine(config, parse_program(line), build_pipeline)
+                engine.run()
+                self.assertEqual(stages(engine, 0), ["IF", "ID", "EX"] + ["MEM"] * 5 + ["WB"])  # Miss: 2 + 3
+
     def test_word_store_and_load_move_4_bytes(self):
         engine = run_text("ADDI R1, R0, #-1\nSW R1, 100(R0)\nLW R2, 100(R0)")
         memory = engine.get("memory")
@@ -370,12 +379,12 @@ class TestBranches(unittest.TestCase):  # Outcome known at the end of ID; 2-bit 
         engine = run_text("LD R1, 0(R0)\nBNEZ R1, END\nADD.D F2, F4, F4\nEND: ADD.D F6, F4, F4")
         self.assertEqual(stages(engine, 1), ["IF", "s", "s", "ID", "EX", "MEM", "WB"])
 
-    def test_correct_prediction_no_flush(self):  # 11 predicts taken; one empty IF while the target is computed
+    def test_correct_prediction_no_flush(self):  # 11 predicts taken; the target is fetched during the branch's ID
         engine = run_text("BEQ R0, R0, END\nADDI R5, R0, #7\nEND: ADDI R6, R0, #9")
         rows = pipeline_of(engine)["rows"]
         self.assertEqual([r["instruction"] for r in rows], ["BEQ R0, R0, END", "ADDI R6, R0, #9"])  # Target fetched, skipped line never
         self.assertFalse(any(r["flushed"] for r in rows))
-        self.assertEqual(rows[1]["cells"], {3: "IF", 4: "ID", 5: "EX", 6: "MEM", 7: "WB"})  # Bubble in cycle 2
+        self.assertEqual(rows[1]["cells"], {2: "IF", 3: "ID", 4: "EX", 5: "MEM", 6: "WB"})  # No cycle lost
         self.assertEqual((reg(engine, "R5"), reg(engine, "R6")), (0, 9))
         self.assertEqual(pipeline_of(engine)["branches"], ["BEQ R0, R0, END: predicted taken, was taken"])
 
@@ -399,7 +408,8 @@ class TestBranches(unittest.TestCase):  # Outcome known at the end of ID; 2-bit 
         self.assertEqual(reg(engine, "R1"), 0)
         self.assertEqual(reg(engine, "R2"), 1)  # The instruction after the loop runs once
         self.assertEqual(pipeline["branches"][-1],
-                         "BNEZ R1, LOOP: predicted taken, was not taken: mispredicted, 0 flushed")  # Bubble: nothing fetched
+                         "BNEZ R1, LOOP: predicted taken, was not taken: mispredicted, 1 flushed")  # The fetched SUBI
+        self.assertEqual(sum(r["flushed"] for r in pipeline["rows"]), 1)  # Only on the exit
         self.assertEqual(pipeline["predictor"], "10 (weakly taken)")  # 11, 11, 11 -> 10 after the miss
         engine.reset()
         self.assertEqual(pipeline_of(engine)["predictor"], "11 (strongly taken)")  # Reset starts again from 11
@@ -413,7 +423,7 @@ class TestTutorial2Exercise1(unittest.TestCase):  # Practice Assignment 2 (Winte
     # LD: no hazards. DADDI R1: needs the loaded R1 -> 1 stall in ID. SD: waits in IF behind it; its R1 is forwarded
     # into MEM 7. DADDI R2, DSUB: forwarded, no stalls. BNEZ: needs R4 in ID, DSUB's EX ends in 8 -> waits in IF
     # in 8, ID 9 (outcome at the end of 9). Part C (predict not taken): the next line is fetched in 9 and flushed
-    # in 10; LD is fetched in 10. Part D (predict taken, our bubble): nothing fetched in 9, LD fetched in 10.
+    # in 10; LD is fetched in 10. Part D (predict taken): LD is fetched in 9, during BNEZ's ID (no cycle lost).
     TEXT = ("LOOP: LD R1, 0(R2)\nDADDI R1, R1, #1\nSD R1, 0(R2)\nDADDI R2, R2, #4\nDSUB R4, R3, R2\n"
             "BNEZ R4, LOOP\nDADDI R5, R5, #1")
     COMMON = {
@@ -426,17 +436,14 @@ class TestTutorial2Exercise1(unittest.TestCase):  # Practice Assignment 2 (Winte
     }
     NEXT_LD = {10: "IF", 11: "ID", 12: "EX", 13: "MEM", 14: "WB"}
     DERIVED_C = {**COMMON, 6: {9: "IF"}, 7: NEXT_LD}  # Row 6 = the flushed wrong-path instruction
-    DERIVED_D = {**COMMON, 6: NEXT_LD}
+    DERIVED_D = {**COMMON, 6: {9: "IF", 10: "ID", 11: "EX", 12: "MEM", 13: "WB"}}
 
     PRINTED_C = {**COMMON, 6: {9: "IF", 10: "s", 11: "s", 12: "s", 13: "s"}, 7: NEXT_LD}  # Printed rows, renamed
     PRINTED_D = {**COMMON, 6: {9: "IF", 10: "ID", 11: "EX", 12: "MEM", 13: "WB"}}
 
     # Every differing cell: (row, cycle, ours, printed). C: the printed table keeps the flushed instruction as
-    # "s" until 13; ours removes it (greyed row, no more cells). D: the printed table fetches the target in the
-    # branch's ID cycle; ours waits one cycle for the target address (BUBBLE_AFTER_TAKEN_PREDICTION).
+    # "s" until 13; ours removes it (greyed row, no more cells). D: no differences.
     DIFFERENCES_C = [(6, 10, "", "s"), (6, 11, "", "s"), (6, 12, "", "s"), (6, 13, "", "s")]
-    DIFFERENCES_D = [(6, 9, "", "IF"), (6, 10, "IF", "ID"), (6, 11, "ID", "EX"), (6, 12, "EX", "MEM"),
-                     (6, 13, "MEM", "WB"), (6, 14, "WB", "")]
 
     def part(self, counter):  # Runs the exercise with the counter at `counter` (0 = predict not taken)
         engine = Engine(Config(cache_miss_penalty=0, int_registers={"R2": 0, "R3": 8}),
@@ -470,12 +477,8 @@ class TestTutorial2Exercise1(unittest.TestCase):  # Practice Assignment 2 (Winte
             self.assertEqual(rows[row]["cells"], expected, f"row {row}")
         self.assertFalse(any(r["flushed"] for r in rows[:7]))  # First iteration predicted right: nothing flushed
 
-    def test_part_d_differences_from_printed_solution(self):
-        self.assertEqual(self.differences(self.part(counter=3), self.PRINTED_D), self.DIFFERENCES_D)
-
-    def test_part_d_without_bubble_matches_printed_solution(self):  # The one-constant switch, if the team wants it
-        with mock.patch("core.pipeline.BUBBLE_AFTER_TAKEN_PREDICTION", False):
-            self.assertEqual(self.differences(self.part(counter=3), self.PRINTED_D), [])
+    def test_part_d_is_exactly_the_printed_solution(self):
+        self.assertEqual(self.differences(self.part(counter=3), self.PRINTED_D), [])
 
 
 class TestTutorial2Exercise2WithIntegerOps(unittest.TestCase):  # Exercise 2 with real integer ops for the "..."
