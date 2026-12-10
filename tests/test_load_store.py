@@ -31,11 +31,15 @@ class FakeCache:  # Stands in for Member 4's cache (same two calls): always hit 
         self.memory, self.config, self.hit = memory, config, hit
         self.calls = []  # Every call, so tests can check what was asked
 
-    def access(self, addr, size):  # Counted, timed access at the start of a load/store
-        self.calls.append(("access", addr, size))
+    def begin_access(self, addr, size, owner=None):  # Counted, timed start of a load/store (no data yet)
+        self.calls.append(("begin_access", addr, size))
         cycles = self.config.cache_hit_latency + (0 if self.hit else self.config.cache_miss_penalty)
         results = [(addr // self.config.block_size, "hit" if self.hit else "miss")]
-        return self.memory.read_bytes(addr, size), cycles, results
+        return cycles, results
+
+    def finish_access(self, addr, size):  # Last cache cycle: the bytes arrive
+        self.calls.append(("finish_access", addr, size))
+        return self.memory.read_bytes(addr, size)
 
     def write(self, addr, data):  # Store's actual write in its write cycle: not counted, write-through
         self.calls.append(("write", addr, bytes(data)))
@@ -214,8 +218,8 @@ class TestExecutionStep5(unittest.TestCase):  # Step 5: execution timing, result
         run_cycle(buffers, engine, 13)
         self.assertEqual(record.write_cycle, 13)
         self.assertEqual(memory.read_value(16, "L.D"), 6.0)  # Changes in the write cycle
-        self.assertEqual([call[0] for call in cache.calls], ["access", "write"])  # One counted access, then one write
-        self.assertEqual(cache.calls[1], ("write", 16, bytes([0x40, 0x18, 0, 0, 0, 0, 0, 0])))  # 6.0 written at 16
+        self.assertEqual([call[0] for call in cache.calls], ["begin_access", "finish_access", "write"])  # Start, data, write
+        self.assertEqual(cache.calls[2], ("write", 16, bytes([0x40, 0x18, 0, 0, 0, 0, 0, 0])))  # 6.0 written at 16
 
     def test_no_limit_on_memory_operations(self):  # Limit turned off: every ready load/store starts at once
         buffers, engine = make_buffers()

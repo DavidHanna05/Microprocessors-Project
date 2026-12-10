@@ -34,6 +34,13 @@ class TestCachePanel(unittest.TestCase):
         self.assertIn("Misses: 1", self.panel.summary.cget("text"))
         self.assertEqual(self.panel.last_access.cget("text"), "Last access: block 0 hit")
 
+    def test_filling_slot(self):
+        snapshot = preview_snapshot()
+        slot = snapshot["components"]["cache"]["slots"][1]  # Second slot: a miss in progress
+        slot.update({"valid": True, "filling": True, "block": 1, "start": 16, "end": 31})
+        self.panel.render(snapshot)
+        self.assertEqual(self.rows()[1][1:5], ("Filling", "1", "16-31", "waiting for memory (miss)"))  # No data yet
+
     def test_missing_cache_key(self):
         self.panel.render(preview_snapshot())  # Fill first
         self.panel.render({"cycle": 0, "components": {}})  # No "cache": must not crash

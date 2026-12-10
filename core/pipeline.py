@@ -248,8 +248,8 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             y = (self._operand(row, instruction.src2) if instruction.opcode in INT_REGISTER_OPS
                  else instruction.immediate)  # DSUB uses a register, the others an immediate
             row.value = compute_int(instruction.opcode, x, y)
-        elif self.step == row.mem_end and instruction.op_type == OpType.LOAD:  # Last MEM step: read the value now,
-            row.value = self.engine.get("memory").read_value(row.address, instruction.opcode)  # after older stores
+        elif self.step == row.mem_end and instruction.op_type == OpType.LOAD:  # Last MEM step: the block has arrived,
+            row.value = self._cache_read(row)  # read the value now (after older stores)
         elif self.step == row.mem_end and instruction.op_type == OpType.STORE:  # Last MEM step: the store is written
             row.value = self._operand(row, instruction.src2)  # Store value (forwarded into MEM)
             self._cache_store(row)
@@ -270,14 +270,17 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         value, _qi = self.engine.get("registers").read(reg)
         return value
 
-    def _cache_time(self, row):  # cache.access(addr, size, is_write, data) -> (data, cache_cycles, results)
+    def _cache_time(self, row):  # cache.begin_access(addr, size) -> (cache_cycles, results); data comes at the end
         size = row.instruction.access_size  # 8 bytes (L.D, LD, S.D, SD) or 4 (LW, SW)
-        _, cache_cycles, results = self.engine.get("cache").access(row.address, size, False)
-        return cache_cycles, results
+        return self.engine.get("cache").begin_access(row.address, size)  # Counted: hit/miss, slot reserved
+
+    def _cache_read(self, row):  # Last MEM step of a load: cache.finish_access gives the bytes that arrived
+        data = self.engine.get("cache").finish_access(row.address, row.instruction.access_size)
+        return self.engine.get("memory").bytes_to_value(data, row.instruction.opcode)  # e.g. 8 bytes -> double
 
     def _cache_store(self, row):  # Member 4's cache: the real write, at the end of MEM (access() was counted before)
         data = self.engine.get("memory").value_to_bytes(row.value, row.instruction.opcode)  # e.g. double -> 8 bytes
-        self.engine.get("cache").write(row.address, data)  # Cache and memory both change (write-through)
+        self.engine.get("cache").write(row.address, data)  # Block arrives if it was missing, then cache + memory change
 
     # ---------- engine hooks ----------
     def is_idle(self):  # Finished when everything was fetched and written back

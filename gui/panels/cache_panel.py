@@ -28,7 +28,8 @@ class CachePanel(Panel):  # Shows core/cache.py: counters and every slot
             anchor = "w" if key == "data" else "center"  # Hex bytes read best from the left
             self.table.heading(key, text=heading)
             self.table.column(key, width=width, minwidth=width, anchor=anchor, stretch=(key == "data"))
-        self.table.tag_configure("valid", background=ROW_BUSY)  # Slots holding a block get a pink row
+        self.table.tag_configure("valid", background=ROW_BUSY)  # Slots holding a block get a highlighted row
+        self.table.tag_configure("filling", foreground="#6b7280", font=("Consolas", 9, "italic"))  # Miss in progress
         xscroll = ttk.Scrollbar(frame, orient="horizontal", command=self.table.xview)  # Long hex rows
         yscroll = ttk.Scrollbar(frame, orient="vertical", command=self.table.yview)  # Many slots
         self.table.configure(xscrollcommand=xscroll.set, yscrollcommand=yscroll.set)  # Table and bars move together
@@ -51,7 +52,11 @@ class CachePanel(Panel):  # Shows core/cache.py: counters and every slot
         parts = ["block " + str(block) + " " + kind for block, kind in cache["last_results"]]  # e.g. "block 1 miss"
         self.last_access.config(text="Last access: " + ", ".join(parts) if parts else "")  # Empty if none yet
         for slot in cache["slots"]:  # One row per slot, in slot order
-            if slot["valid"]:  # Slot holds a block
+            if slot.get("filling"):  # Miss in progress: slot reserved, data not arrived yet
+                values = (slot["slot"], "Filling", slot["block"], str(slot["start"]) + "-" + str(slot["end"]),
+                          "waiting for memory (miss)", slot["last_used"])
+                tags = ["filling"]  # Grey italic row
+            elif slot["valid"]:  # Slot holds a block
                 values = (slot["slot"], "Yes", slot["block"], str(slot["start"]) + "-" + str(slot["end"]),
                           self._hex(slot["bytes"]), slot["last_used"])
                 tags = ["valid"]  # Pink row

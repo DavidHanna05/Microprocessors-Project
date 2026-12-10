@@ -151,5 +151,84 @@ class TestCache(unittest.TestCase):
             cache.write(-8, d(1.0))  # Negative address
 
 
+class TestBeginFinish(unittest.TestCase):  # The two halves of an access: data arrives at the end of the miss
+    def test_13_miss_reserves_then_fills(self):
+        cache, memory = make_cache()
+        cycles, results = cache.begin_access(0, 8)  # Load starts: miss
+        self.assertEqual((cycles, results), (11, [(0, "miss")]))
+        slot = cache.snapshot()["slots"][0]
+        self.assertEqual((slot["valid"], slot["filling"], slot["block"]), (True, True, 0))  # Reserved, no data
+        self.assertEqual(cache.finish_access(0, 8), d(4.0))  # Last miss cycle: the data arrives
+        slot = cache.snapshot()["slots"][0]
+        self.assertFalse(slot["filling"])
+        self.assertEqual(bytes(slot["bytes"]), d(4.0) + d(2.0))  # Whole block 0 is in the cache now
+        self.assertEqual((cache.hits, cache.misses), (0, 1))  # finish_access is not counted
+
+    def test_14_hit_is_not_filling(self):
+        cache, _ = make_cache()
+        cache.access(0, 8)  # Block 0 cached (begin + finish)
+        cycles, results = cache.begin_access(8, 8)
+        self.assertEqual((cycles, results), (1, [(0, "hit")]))
+        self.assertFalse(cache.snapshot()["slots"][0]["filling"])
+        self.assertEqual(cache.finish_access(8, 8), d(2.0))
+
+    def test_15_store_write_fills_a_reserved_block(self):
+        cache, memory = make_cache()
+        cache.begin_access(16, 8)  # Store starts: miss, block 1 reserved
+        cache.write(16, d(6.0))  # Its write (pipeline: end of MEM) fills the block first, then writes
+        self.assertEqual(memory.read_bytes(16, 8), d(6.0))
+        self.assertFalse(cache.snapshot()["slots"][0]["filling"])  # Block 1 arrived
+        self.assertEqual(cache.finish_access(16, 8), d(6.0))  # And holds the new bytes
+
+    def test_16_flush_undoes_an_abandoned_miss(self):
+        cache, _ = make_cache()
+        cache.begin_access(0, 8, owner=5)  # Wrong-path load #5 misses, then is flushed
+        cache.begin_access(16, 8, owner=3)  # Right-path load #3 is still missing
+        cache.flush(4)  # Branch #4 mispredicted: #5 will never call finish_access
+        slots = cache.snapshot()["slots"]
+        self.assertFalse(slots[0]["valid"])  # #5's reservation is gone: the slot is empty again
+        self.assertEqual((slots[1]["block"], slots[1]["filling"]), (1, True))  # #3 still waits for its own finish
+        self.assertEqual(cache.misses, 1)  # Only #3's miss is still counted
+
+
+class TestMispredictRollback(unittest.TestCase):  # Wrong-path loads/stores leave no trace in the cache
+    def state(self, cache):  # What the evaluators can see: blocks, data, LRU order and counters
+        snap = cache.snapshot()
+        return ([(s["valid"], s["block"], s["filling"], s["bytes"], s["last_used"]) for s in snap["slots"]],
+                snap["hits"], snap["misses"])
+
+    def test_17_wrong_path_miss_evicting_a_block_is_undone(self):
+        cache, memory = make_cache()  # 2 slots
+        cache.access(0, 8)  # Right path: block 0 (no owner needed)
+        cache.access(16, 8)  # Right path: block 1
+        before = self.state(cache)
+        cache.begin_access(32, 8, owner=6)  # Wrong-path load #6: miss, evicts block 0 (LRU)
+        cache.finish_access(32, 8)  # It even finished (the data arrived)
+        cache.begin_access(16, 8, owner=7)  # Wrong-path load #7: hit, changes LRU
+        cache.flush(5)  # Branch #5 mispredicted
+        self.assertEqual(self.state(cache), before)  # Blocks, bytes, LRU times and counters as before
+        self.assertEqual(cache.undo_log, [])  # Nothing left to undo
+        self.assertEqual(cache.access(0, 8)[2], [(0, "hit")])  # Block 0 is really back (with 4.0 inside)
+        self.assertEqual(cache.access(0, 8)[0], d(4.0))
+
+    def test_18_older_access_after_the_wrong_one_is_kept(self):
+        cache, _ = make_cache()
+        cache.begin_access(32, 8, owner=6)  # Wrong-path #6 brings block 2 in
+        cache.finish_access(32, 8)
+        cache.begin_access(32, 8, owner=4)  # Then right-path #4 (older, it was waiting) hits that block
+        cache.flush(5)  # Branch #5: only #6 is undone
+        slot = cache.snapshot()["slots"][0]
+        self.assertEqual((slot["valid"], slot["block"]), (True, 2))  # #4 used the block, so it stays
+        self.assertEqual((cache.hits, cache.misses), (1, 0))  # #6's miss removed, #4's hit kept
+
+    def test_19_only_younger_than_the_branch(self):
+        cache, _ = make_cache()
+        cache.begin_access(0, 8, owner=3)  # Older than branch #5: stays
+        cache.begin_access(16, 8, owner=8)  # Younger: undone
+        cache.flush(5)
+        self.assertEqual([s["block"] for s in cache.snapshot()["slots"]], [0, None])
+        self.assertEqual([e["owner"] for e in cache.undo_log], [3])  # Kept in case an older branch flushes later
+
+
 if __name__ == "__main__":
     unittest.main()

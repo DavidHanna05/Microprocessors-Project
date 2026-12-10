@@ -38,8 +38,7 @@ class FakeCache(Component):  # TODO(Member 4): replace with core.cache.Cache whe
         self.blocks = set()
         self.accesses = []  # (address, is_write, results) for every call, to check it is called once
 
-    def access(self, addr, size, is_write=False, data=None):  # Same as Member 4's Cache.access: timed and counted
-        assert not is_write, "stores must call access() then write(), like Member 4's cache"
+    def begin_access(self, addr, size, owner=None):  # Same as Member 4's Cache.begin_access: timed and counted
         config = self.engine.config
         results, cycles = [], 0
         for block in range(addr // config.block_size, (addr + size - 1) // config.block_size + 1):
@@ -48,7 +47,14 @@ class FakeCache(Component):  # TODO(Member 4): replace with core.cache.Cache whe
             results.append((block, "hit" if hit else "miss"))
             self.blocks.add(block)
         self.accesses.append((addr, results))
-        return self.engine.get("memory").read_bytes(addr, size), cycles, results
+        return cycles, results
+
+    def finish_access(self, addr, size):  # Same as Member 4's Cache.finish_access: the bytes at the end of MEM
+        return self.engine.get("memory").read_bytes(addr, size)
+
+    def access(self, addr, size, is_write=False, data=None):  # Same as Member 4's Cache.access: begin + finish at once
+        cycles, results = self.begin_access(addr, size)
+        return self.finish_access(addr, size), cycles, results
 
     def write(self, addr, data):  # Same as Member 4's Cache.write: the real write, not counted (write-through)
         self.engine.get("memory").write_bytes(addr, data)

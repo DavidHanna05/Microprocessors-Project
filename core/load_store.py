@@ -128,15 +128,11 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
         return True  # TA (8 Dec): may EXECUTE behind an unresolved branch; only the write waits (see write_result)
 
     # Begin executing: ask the cache, set the countdown
-    def _start(self, entry, cycle):  # Begins execution: access the cache once and work out how long it takes
-        memory = self.engine.get("memory")  # For number <-> bytes conversion
-        is_store = entry.record.instruction.op_type == OpType.STORE
-        fmt_op = data_opcode(entry.record.instruction)  # Byte format from the register file (LD F0 -> double), not just the opcode
-        # Loads AND stores only read here: it brings the block into the cache and tells us hit or miss
-        # A store changes nothing yet; its value is written later, in write_result. read data is bytes at this address only load uses it and cycles how long it took (hit latency or miss penalty)
-        read_data, cache_cycles, results = self.engine.get("cache").access(entry.address, entry.size)  # Counted: hit/miss + LRU
-        if not is_store:  # A load turns the bytes it read into a number (kept until it wins the CDB)
-            entry.result = memory.bytes_to_value(read_data, fmt_op)
+    def _start(self, entry, cycle):  # Begins execution: start the cache access and work out how long it takes
+        # Loads AND stores start the access here: the cache says hit or miss and how many cycles it takes.
+        # On a miss the block is only reserved; its data arrives in the last cycle (_finish below).
+        cache_cycles, results = self.engine.get("cache").begin_access(  # Counted: hit/miss + LRU
+            entry.address, entry.size, owner=entry.record.issue_no)  # owner: lets a flush finish an abandoned miss
         entry.cache_results = results  # e.g. [(0, "miss")], for the panel
         entry.remaining = cache_cycles  # TA: a load/store takes only cache time = hit latency (+ miss penalty on a miss)
         entry.record.exec_start = cycle  # Shown in the "Execute" column of the status table
@@ -157,6 +153,15 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
                 entry.remaining -= 1  # One more cycle of execution done
                 if entry.remaining == 0:  # Last cycle: S + L - 1
                     entry.record.exec_end = cycle  # Result can be written from the next cycle
+                    self._finish(entry)  # The block has arrived: a load reads its bytes now
+
+    # Last cache cycle: the data arrives
+    def _finish(self, entry):  # End of the cache time: the missed block is in the cache now
+        data = self.engine.get("cache").finish_access(entry.address, entry.size)  # Bytes at this address
+        if entry.record.instruction.op_type == OpType.LOAD:  # A load turns the bytes into a number (kept for the CDB)
+            fmt_op = data_opcode(entry.record.instruction)  # Byte format from the register file (LD F0 -> double)
+            entry.result = self.engine.get("memory").bytes_to_value(data, fmt_op)
+        # A store only needed the block; its value is written later, in write_result
 
     # Each cycle: finished stores write to memory
     def write_result(self, cycle):  # Phase 1: stores finished last cycle (or earlier) now complete; no CDB for stores
