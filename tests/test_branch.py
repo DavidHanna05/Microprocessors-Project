@@ -76,10 +76,13 @@ class TestPredictor(unittest.TestCase):
             predictions.append(p.predict())  # Prediction before the outcome
             p.update(taken)
         self.assertEqual(predictions, [True, True, True, True])
-        self.assertEqual(p.bits(), "01")  # Weakly not taken
-        self.assertEqual(p.name(), "weakly not taken")
+        self.assertEqual(p.bits(), "00")  # 11 -> 11 -> 11 -> 10 -> 00 (slide 78: 10 goes straight to 00)
+        self.assertEqual(p.name(), "strongly not taken")
         p.update(True)  # One taken outcome
-        self.assertEqual(p.bits(), "10")
+        self.assertEqual(p.bits(), "01")  # 00 -> 01
+        self.assertFalse(p.predict())  # Still predicts not taken: it must miss twice
+        p.update(True)  # A second taken outcome
+        self.assertEqual(p.bits(), "11")  # 01 -> 11 (slide 78)
         self.assertTrue(p.predict())  # Predicts taken again
 
     def test_2_brief_loop(self):
@@ -216,7 +219,7 @@ class TestResolve(unittest.TestCase):  # write_result: resolve, update the count
         for cycle in (2, 3):
             step(unit, engine, cycle)
         self.assertEqual(engine.get("issue").redirects, [2])  # target_index
-        self.assertEqual(unit.predictor.bits(), "10")  # 01 -> 10
+        self.assertEqual(unit.predictor.bits(), "11")  # 01 -> 11 (slide 78)
 
     def test_4_resolve_timing_and_reuse(self):
         unit, engine = make_unit(branches=1)

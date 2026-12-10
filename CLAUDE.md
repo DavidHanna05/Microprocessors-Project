@@ -385,8 +385,8 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
 2. **(Now Member 4 <!-- changed: 7 Dec team plan -->)** **Predictor** (`core/branch.py`): 2-bit counter (states 0-3: strongly not taken, weakly not taken,
    weakly taken, strongly taken), **starting at 3 = binary 11** (clarification 7); `predict(index)`,
    `update(index, taken)`.
-   *Test:* from 11, outcomes T, T, N, N give predictions T, T, T, T and end in state 01 (weakly not
-   taken); the brief's loop (4 iterations) mispredicts only on the exit.
+   *Test:* from 11, outcomes T, T, N, N give predictions T, T, T, T and end in state 00 (strongly not
+   taken), following Lecture 3 slide 78 (11 -> 10 -> 00 -> 01 -> 11); the brief's loop (4 iterations) mispredicts only on the exit.
 3. **(Now Member 4 <!-- changed: 7 Dec team plan -->)** **Branch unit** (`BranchUnit(Component)`): B stations; `has_free`, `accept`, `on_cdb` for operands;
    execute like an integer station (compare src1 with src2, or with 0 for BEQZ/BNEZ);
    `can_execute(record)` = no unresolved branch older than `record` (used before WRITING, not executing).

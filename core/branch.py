@@ -7,19 +7,25 @@ from core.instruction import StationKind, make_tag  # Station kinds and tag name
 STATE_NAMES = {3: "strongly taken", 2: "weakly taken", 1: "weakly not taken", 0: "strongly not taken"}  # Lecture 3
 
 
-class TwoBitPredictor:  # 2-bit saturating counter (Lecture 3); plain class so the pipeline can reuse it
+class TwoBitPredictor:  # 2-bit predictor of Lecture 3 (slide 78); plain class so the pipeline can reuse it
     def __init__(self):
         self.counter = 3  # Binary 11 = strongly taken (clarification 7)
 
     def predict(self):  # True = predict taken
         return self.counter >= 2  # 11 and 10 predict taken, 01 and 00 predict not taken
 
-    def update(self, taken):  # Moves one step toward the real outcome (stops at 0 and 3)
+    def update(self, taken):  # Next state, exactly as the Lecture 3 diagram (slide 78): 11 -> 10 -> 00 -> 01 -> 11
         if taken:
-            self.counter = min(3, self.counter + 1)  # Toward 11
+            if self.counter == 0:  # 00 -> 01: one taken outcome is not enough to predict taken again
+                self.counter = 1
+            else:  # 01, 10 and 11 all go to 11 (strongly taken)
+                self.counter = 3
         else:
-            self.counter = max(0, self.counter - 1)  # Toward 00
-        # From 11 it takes two misses in a row to reach 01 and change the prediction
+            if self.counter == 3:  # 11 -> 10: one miss, still predicts taken
+                self.counter = 2
+            else:  # 10, 01 and 00 all go to 00 (strongly not taken)
+                self.counter = 0
+        # A prediction must miss twice before it changes (11 -> 10 -> 00, or 00 -> 01 -> 11)
 
     def bits(self):  # The state as two bits, e.g. "11"
         return format(self.counter, "02b")  # 3 -> "11", 1 -> "01"

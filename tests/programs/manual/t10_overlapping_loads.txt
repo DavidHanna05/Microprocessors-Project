@@ -1,0 +1,5 @@
+; Test 10: L.D 0(R1) and L.D 4(R1). Two loads never clash (both may run at once). Runs in BOTH modes.
+; Set the block size to 8 in Config to see the split: 0(R1) = bytes 0-7 = block 0 only,
+; 4(R1) = bytes 4-11 = blocks 0 AND 1 (half and half).
+L.D F0, 0(R1)
+L.D F2, 4(R1)

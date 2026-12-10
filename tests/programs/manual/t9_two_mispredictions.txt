@@ -1,0 +1,26 @@
+; Test 9: the 2-bit counter turns to "predict NOT taken" after two mispredictions in a row. Runs in BOTH modes.
+; All branches share the one 2-bit counter (start 11 = strongly taken). R1 = 1, R0 = 0, so every BEQ is NOT taken
+; and the final BNE IS taken.
+;   BEQ #1: predict taken     (11), actual not taken -> MISPREDICT, counter 10 (weakly taken)
+;   BEQ #2: predict taken     (10), actual not taken -> MISPREDICT, counter 00 (strongly not taken) <- flips
+;   BEQ #3: predict NOT taken (01), actual not taken -> correct,     counter 00 (strongly not taken)
+;   BNE #4: predict NOT taken (00), actual taken     -> MISPREDICT, counter 01 (weakly not taken)
+; (Lecture 3, slide 78: 11 -> 10 -> 00 -> 01 -> 11)
+; Expected: F0 = 4.00, F2 = 2.00, F4 = 3.00, F6 = 0.00 (its load is skipped), F8 = 9.00,
+;           memory 40-47 = 9.00 (was 10.00). Final counter 01.
+ADDI R1, R0, #1
+BEQ R1, R0, SKIP1
+L.D F0, 0(R0)
+SKIP1:
+BEQ R1, R0, SKIP2
+L.D F2, 8(R0)
+SKIP2:
+BEQ R1, R0, SKIP3
+L.D F4, 16(R0)
+SKIP3:
+BNE R1, R0, DONE
+L.D F6, 24(R0)
+DONE:
+ADD.D F8, F0, F2
+ADD.D F8, F8, F4
+S.D F8, 40(R0)
