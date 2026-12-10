@@ -8,6 +8,7 @@ from tkinter import ttk  # Treeview = a table widget
 from gui.panel import ACCENT, Panel  # Shared base class and pink theme
 from gui.panels.buffers_panel import cell_text  # Same cell format as Member 3's tables (4.00, "block 0 miss")
 from gui.panels.cache_panel import CachePanel  # Member 4: cache slots and hit/miss counters
+from gui.panels.memory_window import VIEWS, fill_memory_table  # Member 3: same memory rows as the Memory window
 from gui.panels.program_panel import FLUSHED  # Member 1's grey for flushed instructions (same look in both modes)
 from gui.panels.registers_panel import RegistersPanel  # Member 4: R0-R31 and F0-F31
 
@@ -27,9 +28,10 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         bottom = tk.Frame(self)  # Bottom: registers, cache and memory side by side
         bottom.pack(fill="both", expand=True)
         self.registers = self._boxed(bottom, "Register files", RegistersPanel)  # Same panel as Tomasulo mode
-        self.memory_table = self._make_table(bottom, "Memory", [("addresses", "Addresses", 80),
-                                                                ("bytes", "Bytes (hex)", 200),
-                                                                ("double", "As double", 80)])  # Packed before
+        self.last_memory = None  # Memory of the shown cycle, so the "Show as" drop-down can redraw it
+        self.memory_table = self._make_table(bottom, "Memory", [("addresses", "Addresses", 70),
+                                                                ("binary", "Bytes (binary)", 520),
+                                                                ("value", "As double", 90)])  # Packed before
         self.cache = self._boxed(bottom, "Cache", CachePanel)  # the cache: on a small screen the cache (which
         # scrolls sideways) gets narrower instead of pushing the memory table off the window
 
@@ -56,6 +58,13 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
     def _make_table(self, parent, title, columns):  # A titled table with a vertical scrollbar
         frame = tk.LabelFrame(parent, text=title)
         frame.pack(side="right", fill="both", expand=True, padx=4, pady=2)  # On the right, next to the cache
+        top = tk.Frame(frame)  # "Show as" drop-down above the table (Member 3's views: double / integer / word)
+        top.pack(side="top", fill="x")
+        tk.Label(top, text="Show as").pack(side="left")
+        self.memory_view = ttk.Combobox(top, values=list(VIEWS), state="readonly", width=16)
+        self.memory_view.current(0)  # "Double (8 bytes)" by default
+        self.memory_view.pack(side="left", padx=4, pady=2)
+        self.memory_view.bind("<<ComboboxSelected>>", lambda event: self._fill_memory(self.last_memory))  # Redraw
         table = ttk.Treeview(frame, columns=[key for key, _, _ in columns], show="headings", height=10)
         for key, heading, width in columns:
             table.heading(key, text=heading)  # Column title
@@ -104,13 +113,6 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         for text in program[len(rows):]:  # Not fetched yet (e.g. everything at cycle 0): name only, empty cells
             table.insert("", "end", values=[text, ""] + [""] * len(cycles))
 
-    def _fill_memory(self, memory):  # Same rows as Member 3's memory window: 8 bytes per row
-        table = self.memory_table
-        table.delete(*table.get_children())
-        if memory is None:
-            return
-        data = memory["bytes"]
-        for i, value in enumerate(memory["doubles"]):  # Doubles already decoded by core/memory.py
-            start = 8 * i
-            hex_bytes = " ".join(f"{byte:02X}" for byte in data[start:start + 8])  # e.g. "40 10 00 00 ..."
-            table.insert("", "end", values=(f"{start}-{start + 7}", hex_bytes, cell_text(value)))
+    def _fill_memory(self, memory):  # Same rows as Member 3's memory window: binary bytes, 8 or 4 per row
+        self.last_memory = memory  # Kept so the "Show as" drop-down can redraw this cycle
+        fill_memory_table(self.memory_table, memory, self.memory_view.get())  # Member 3's shared function

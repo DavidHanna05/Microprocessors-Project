@@ -58,13 +58,15 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
         window = MemoryWindow(self.root, self.engine, lambda: None)
         window.render(self.engine.current())
         first = window.table.item(window.table.get_children()[0], "values")
-        self.assertEqual(first, ("0-7", "40 10 00 00 00 00 00 00", "4.00"))  # 4.00 in IEEE 754
+        self.assertEqual(first, ("0-7", "01000000 00010000 00000000 00000000 00000000 00000000 00000000 00000000",
+                                 "4.00"))  # 4.00 in IEEE 754: binary, then decimal
         window.address_entry.insert(0, "80")  # Preload 2.5 as a double at 80
         window.value_entry.insert(0, "2.5")
         window._preload()
         window.render(self.engine.current())
         row = window.table.item(window.table.get_children()[10], "values")  # Row 10 = addresses 80-87
-        self.assertEqual(row, ("80-87", "40 04 00 00 00 00 00 00", "2.50"))
+        self.assertEqual(row, ("80-87", "01000000 00000100 00000000 00000000 00000000 00000000 00000000 00000000",
+                               "2.50"))
         self.assertEqual(self.engine.config.memory_preload[80], 0x40)  # Kept in the config, so Reset keeps it
 
     def test_main_window_shows_our_panel_and_memory(self):  # Slot (1, 0) and the Memory button
@@ -79,9 +81,29 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
             window.run_to_end()
             self.assertEqual(window.cycle_label.cget("text"), "Cycle 28  (finished)")
             row = window.memory_window.table.item(window.memory_window.table.get_children()[2], "values")
-            self.assertEqual(row, ("16-23", "40 18 00 00 00 00 00 00", "6.00"))  # Window followed the run
+            self.assertEqual(row, ("16-23", "01000000 00011000 00000000 00000000 00000000 00000000 00000000 00000000",
+                                   "6.00"))  # Window followed the run
         finally:
             window.destroy()
+
+    def test_word_view_and_word_preload(self):  # Drop-down on "Word (4 bytes)": 4-byte rows shown as integers
+        window = MemoryWindow(self.root, self.engine, lambda: None)
+        window.render(self.engine.current())
+        window.type_box.set("Word (4 bytes)")  # What picking it in the drop-down does
+        window._on_type_change()
+        rows = [window.table.item(i, "values") for i in window.table.get_children()]
+        self.assertEqual(len(rows), 1024 // 4)  # One row per 4 bytes
+        self.assertEqual(rows[0], ("0-3", "01000000 00010000 00000000 00000000", "1074790400"))  # First half of 4.00
+        self.assertEqual(window.table.heading("value", "text"), "As word")
+        window.address_entry.insert(0, "80")  # Preload the word 5 at 80
+        window.value_entry.insert(0, "5")
+        window._preload()
+        window.render(self.engine.current())
+        row = window.table.item(window.table.get_children()[20], "values")  # Row 20 = addresses 80-83
+        self.assertEqual(row, ("80-83", "00000000 00000000 00000000 00000101", "5"))
+        window.type_box.set("Double (8 bytes)")  # Back to doubles: 8-byte rows again
+        window._on_type_change()
+        self.assertEqual(len(window.table.get_children()), 1024 // 8)
 
     def test_preload_refused_during_run(self):
         window = MemoryWindow(self.root, self.engine, lambda: None)

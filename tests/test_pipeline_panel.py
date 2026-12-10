@@ -64,7 +64,12 @@ class TestPipelinePanel(unittest.TestCase):
         self.assertEqual(list(fp.item("F0", "values")), ["F0", "4.00", ""])  # Loaded from address 0, decimal
         self.assertIn("Hits: 0   Misses: 1", self.panel.cache.summary.cget("text"))  # Member 4's cache panel
         memory = self.table_rows(self.panel.memory_table)
-        self.assertEqual(memory[0], ["0-7", "40 10 00 00 00 00 00 00", "4.00"])  # Bytes and the double
+        self.assertEqual(memory[0], ["0-7", "01000000 00010000 00000000 00000000 00000000 00000000 00000000 00000000",
+                                     "4.00"])  # Bytes in binary and the double
+        self.panel.memory_view.set("Word (4 bytes)")  # "Show as" drop-down: 4-byte rows as integers
+        self.panel._fill_memory(self.panel.last_memory)
+        memory = self.table_rows(self.panel.memory_table)
+        self.assertEqual(memory[0], ["0-3", "01000000 00010000 00000000 00000000", "1074790400"])  # First half of 4.00
 
     def test_cycle_0_lists_the_program_with_no_stages(self):  # After loading, the instructions show at once
         self.panel.render(self.engine.current())

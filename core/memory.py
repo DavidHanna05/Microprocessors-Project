@@ -90,4 +90,6 @@ class Memory(Component):  # Main memory: a row of boxes, one byte (0-255) per ad
     def snapshot(self):  # What the memory window draws: every byte as a plain list of numbers
         return {"size": self.size,  # Number of addresses
                 "bytes": list(self.data),  # Every byte, e.g. [64, 16, 0, ...]
-                "doubles": [self.read_value(addr, "L.D") for addr in range(0, self.size - 7, 8)]}  # Each 8-byte group as a double (0-7, 8-15, ...), so the window does not compute
+                "doubles": [self.read_value(addr, "L.D") for addr in range(0, self.size - 7, 8)],  # Each 8-byte group as a double (0-7, 8-15, ...), so the window does not compute
+                "longs": [self.read_value(addr, "LD") for addr in range(0, self.size - 7, 8)],  # Same 8-byte groups as 64-bit integers
+                "words": [self.read_value(addr, "LW") for addr in range(0, self.size - 3, 4)]}  # Each 4-byte group (0-3, 4-7, ...) as a 32-bit integer
