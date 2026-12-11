@@ -270,11 +270,12 @@ class TestEngine(unittest.TestCase):
 
 
 class TestTeamAnswers(unittest.TestCase):  # One test per answer in "Regular Pipeline Answers" (9 Dec), Part 3 task 4
-    def test_q1_store_waits_after_ex(self):  # Lecture 3 FP figure: S.D goes IF ID EX s s s MEM
+    def test_q1_store_waits_after_ex(self):  # Lecture 3 FP figure: S.D does EX, then waits (s) for its value
         program = [ins(0, "ADD.D", "F2", "F4", "F6"), ins(1, "S.D", None, "R0", "F2", 0)]
         engine = run(program, {"ADD.D": 4})
-        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "s", "s", "s", "MEM", "WB"])
-        self.assertEqual(cycle_of(engine, 1, "MEM"), 8)  # Same MEM cycle as when it waited in ID: same total
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "s", "s", "MEM", "WB"])
+        self.assertEqual(cycle_of(engine, 1, "MEM"), 7)  # A4 ends in 6, forwarded into MEM 7. ADD.D is in MEM in 7
+        # too, but it does not use memory (relaxed rule), so the store does not wait for it
 
     def test_q1_lecture_figure(self):  # Full example of the figure: L.D / MUL.D / ADD.D / S.D, latencies 7 and 4
         program = [ins(0, "L.D", "F4", "R2", immediate=0), ins(1, "MUL.D", "F0", "F4", "F6"),
@@ -283,8 +284,10 @@ class TestTeamAnswers(unittest.TestCase):  # One test per answer in "Regular Pip
         self.assertEqual(stages(engine, 1), ["IF", "ID", "s"] + [f"M{i}" for i in range(1, 8)] + ["MEM", "WB"])
         self.assertEqual(stages(engine, 2), ["IF", "s", "ID"] + ["s"] * 6 + ["A1", "A2", "A3", "A4", "MEM", "WB"])
         cells = engine.current()["components"]["pipeline"]["rows"][3]["cells"]
-        self.assertEqual([cells[c] for c in range(12, 19)], ["ID", "EX", "s", "s", "s", "MEM", "WB"])
-        # S.D waits after EX for ADD.D's A4 (cycle 15), then one more cycle because ADD.D is in MEM in cycle 16
+        self.assertEqual([cells[c] for c in range(12, 18)], ["ID", "EX", "s", "s", "MEM", "WB"])
+        # S.D waits after EX for ADD.D's A4 (cycle 15), then uses MEM in 16. The textbook figure waits one more
+        # cycle so its MEM is not in the same cycle as ADD.D's ("extra hardware could easily handle this case");
+        # our relaxed rule assumes that hardware: ADD.D only passes through MEM, it does not use memory
 
     def test_q1_other_instructions_still_stall_in_id(self):  # Only stores changed
         program = [ins(0, "L.D", "F0", "R1", immediate=0), ins(1, "MUL.D", "F2", "F0", "F4")]
@@ -495,10 +498,38 @@ class TestTutorial2Exercise1(unittest.TestCase):  # Practice Assignment 2 (Winte
         self.assertEqual(self.differences(self.part(counter=3), self.PRINTED_D), [])
 
 
+class TestRelaxedStructuralRule(unittest.TestCase):  # MEM: only loads/stores conflict; WB: only the same file
+    def test_fp_and_integer_share_mem_and_wb(self):  # ADD.D writes F, ADDI writes R, neither uses memory
+        engine = run_text("ADD.D F2, F2, F4\nADDI R1, R1, #1")
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # MEM 5 and WB 6 with ADD.D: no stall
+        self.assertEqual(cycle_of(engine, 0, "MEM"), cycle_of(engine, 1, "MEM"))
+
+    def test_two_fp_writes_in_the_same_cycle_conflict(self):  # Same register file: one write port
+        engine = run_text("ADD.D F2, F4, F4\nADD.D F6, F4, F4")  # ADD.D latency 2 (default)
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "A1", "A2", "MEM", "WB"])  # One cycle behind: no conflict
+        config = Config(cache_miss_penalty=0)
+        config.latencies.update({"MUL.D": 3, "ADD.D": 2})
+        engine = Engine(config, parse_program("MUL.D F0, F4, F4\nADD.D F2, F4, F4"), build_pipeline)
+        engine.run()  # ADD.D would write F in 6, like MUL.D: it waits once (oldest first)
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "s", "A1", "A2", "MEM", "WB"])
+
+    def test_two_memory_accesses_conflict(self):  # A load and a store both really use memory
+        engine = run_text("L.D F0, 0(R0)\nS.D F4, 8(R0)", cache_hit_latency=2)
+        self.assertEqual(cycle_of(engine, 0, "MEM"), 4)  # L.D uses memory in 4 and 5
+        self.assertEqual(cycle_of(engine, 1, "MEM"), 6)  # The store waits after EX until memory is free
+
+    def test_loop_saves_one_cycle_per_iteration(self):  # ADD.D / ADDI / BNE, 3 iterations: 19 cycles before, 16 now
+        engine = run_text("LOOP: ADD.D F2, F2, F4\nADDI R1, R1, #1\nBNE R1, R2, LOOP", int_registers={"R2": 3})
+        self.assertEqual(engine.cycle, 16)
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "WB"])  # ADDI never stalls
+
+
 class TestTutorial2Exercise2WithIntegerOps(unittest.TestCase):  # Exercise 2 with real integer ops for the "..."
-    # Each "..." is a DADDI on its own register (no dependency), so they now use EX, MEM and WB like in the printed
-    # table. Rule: one MEM per cycle, oldest first. Derived: ADD.D still waits once (MEM 10 is MUL.D's); the third
-    # DADDI's MEM would be 10 (MUL.D) then 11 (ADD.D), so it waits twice in ID; L.D waits in IF behind it.
+    # Each "..." is a DADDI on its own register (no dependency), so they use EX, MEM and WB like in the printed
+    # table. Relaxed rule: MEM conflicts only between loads/stores; WB conflicts only on the same register file.
+    # Derived: ADD.D's WB would be 11, the same cycle as MUL.D's (both write the FP file) -> it waits once (A1 7,
+    # MEM 11, WB 12). The DADDIs write the R file: no conflict with them. DADDI R7 waits in IF in 6 behind ADD.D.
+    # L.D writes F2 like ADD.D, so its WB must come after 12 (WAW) -> EX 11, MEM 12, WB 13.
     TEXT = ("MUL.D F0, F4, F6\nDADDI R5, R5, #1\nDADDI R6, R6, #1\nADD.D F2, F4, F6\n"
             "DADDI R7, R7, #1\nDADDI R8, R8, #1\nL.D F2, 0(R2)")
     DERIVED = {
@@ -507,8 +538,8 @@ class TestTutorial2Exercise2WithIntegerOps(unittest.TestCase):  # Exercise 2 wit
         2: {3: "IF", 4: "ID", 5: "EX", 6: "MEM", 7: "WB"},
         3: {4: "IF", 5: "ID", 6: "s", 7: "A1", 8: "A2", 9: "A3", 10: "A4", 11: "MEM", 12: "WB"},
         4: {5: "IF", 6: "s", 7: "ID", 8: "EX", 9: "MEM", 10: "WB"},
-        5: {7: "IF", 8: "ID", 9: "s", 10: "s", 11: "EX", 12: "MEM", 13: "WB"},
-        6: {8: "IF", 9: "s", 10: "s", 11: "ID", 12: "EX", 13: "MEM", 14: "WB"},
+        5: {7: "IF", 8: "ID", 9: "EX", 10: "MEM", 11: "WB"},
+        6: {8: "IF", 9: "ID", 10: "s", 11: "EX", 12: "MEM", 13: "WB"},
     }
 
     def test_simulator_matches_derived_table(self):
@@ -526,8 +557,9 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
     # The four "..." lines are integer instructions. Regular mode does not run them (TA's ruling), so here they
     # are BUBBLE placeholders: each takes one IF and one ID cycle and nothing else (test only, see core/pipeline.py).
     # Latencies from the exercise: MUL.D 7, ADD.D 4. The tutorial has no cache, so MEM takes 1 cycle.
-    # The printed solution puts MUL.D and ADD.D both in MEM in cycle 10 and says "cycle 10 is ok", which contradicts
-    # its own note that only one instruction may use memory. Our rule: one MEM per cycle, oldest first.
+    # The printed solution says "cycle 10 is ok since only one of them is trying to use the memory" (only L.D
+    # does) "but cycle 11 is a problem" (three writes to the FP register file). That is our relaxed rule: MEM
+    # conflicts only between loads/stores, WB conflicts only on the same register file, oldest first.
 
     PROGRAM = [ins(0, "MUL.D", "F0", "F4", "F6"),  # MUL.D F0,F4,F6
                ins(1, BUBBLE),  # ... (integer)
@@ -539,10 +571,10 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
 
     # Derived by hand from the team rules, row by row (NOT copied from the printed solution):
     # MUL.D: no hazards, M1..M7, MEM 10, WB 11.
-    # ADD.D: fetched at 4; A1 at 6 would put MEM at 10, the same cycle as MUL.D -> it stalls once, A1 at 7,
-    #        MEM 11, WB 12 (after MUL.D's WB at 11, so writes stay in order).
+    # ADD.D: fetched at 4; A1 at 6 would put its WB at 11, the same cycle as MUL.D's (both write the FP file)
+    #        -> it stalls once, A1 at 7, MEM 11, WB 12. (Sharing MEM with MUL.D would be fine: no memory use.)
     # Placeholders: each only takes an IF and an ID cycle; the second one waits in IF while ADD.D waits in ID.
-    # L.D: writes F2 like ADD.D, so its MEM must come after ADD.D's MEM (11) -> EX 11, MEM 12, WB 13.
+    # L.D: writes F2 like ADD.D, so its WB must come after ADD.D's WB (12) -> EX 11, MEM 12, WB 13.
     DERIVED = {
         0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
         1: {2: "IF", 3: "ID"},
@@ -561,8 +593,9 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
     }
 
     # Every cell where our table differs from the printed one: (row, cycle, ours, printed); "" = empty.
-    # ADD.D's differences come from the MEM conflict at cycle 10 (ours waits one cycle). L.D's come from that
-    # delay plus its own WAW wait (it must write F2 after ADD.D). MUL.D is identical.
+    # ADD.D's differences come from the FP write-back conflict at cycle 11, the one the solution itself points
+    # out (ours waits one cycle, oldest first). L.D's come from that delay plus its own WAW wait (it must write F2
+    # after ADD.D). MUL.D is identical.
     DIFFERENCES = [
         (3, 6, "s", "A1"), (3, 7, "A1", "A2"), (3, 8, "A2", "A3"), (3, 9, "A3", "A4"),
         (3, 10, "A4", "MEM"), (3, 11, "MEM", "WB"), (3, 12, "WB", ""),
