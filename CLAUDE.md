@@ -176,9 +176,10 @@ and redirect the issue unit to the correct instruction.
   - ~~ALU result → branch: 1 stall (the branch needs its operands in ID);~~ no branches in this mode. <!-- changed: TA's answer -->
   - FP result → user: wait until the last FP stage ends, then forward.
   A stalled instruction repeats its stage as `s` and everything behind it stalls too.
-- **Structural hazards (detection hardware assumed):** only one instruction in MEM and one in WB per
-  cycle; on a conflict the **oldest goes first** and the younger stalls in ID (same rule as our CDB).
-  This also keeps writes to the same register in order (WAW, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2).
+- **Structural hazards (detection hardware assumed):** MEM: only loads/stores conflict (only they use
+  memory; other instructions just pass through MEM); WB: one write per register file (R and F) per cycle.
+  On a conflict the **oldest goes first** and the younger stalls in ID (same rule as our CDB). Writes to the
+  same register stay in program order (WAW, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2). <!-- changed: relaxed rule, Tutorial 2 Ex 2 note "cycle 10 is ok" -->
 - **Loads/stores in regular mode:** EX lasts the configured L.D/S.D latency (address calculation,
   1 cycle by default); **MEM** lasts the same cache time as in Tomasulo (hit latency, + miss penalty on
   a miss), using the real cache, so the cache panel works in this mode too.
