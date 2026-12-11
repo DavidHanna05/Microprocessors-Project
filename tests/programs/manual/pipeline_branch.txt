@@ -1,0 +1,17 @@
+; Regular pipeline branch test (Member 5). Run it in Regular pipeline mode.
+; 1) BNE loop runs 3 times. Every branch starts predicted taken (bits 11):
+;    iterations 1-2 are taken = right guess, no lost cycle;
+;    iteration 3 is not taken = MISPREDICT, ADDI R3 fetched from LOOP is flushed, bits 11 -> 10.
+; 2) BEQ compares R1=0 with R2=1: not taken, but predicted taken = MISPREDICT,
+;    the ADDI R6 fetched from SKIP is flushed, then ADDI R5 runs, bits 11 -> 10.
+; Expected at the end: R1 = 0, R2 = 1, R3 = 3, R5 = 5, R6 = 6, 2 mispredictions, 2 flushed rows.
+ADDI R1, R0, #3
+LOOP:
+ADDI R3, R3, #1
+SUBI R1, R1, #1
+BNE R1, R0, LOOP
+ADDI R2, R0, #1
+BEQ R1, R2, SKIP
+ADDI R5, R0, #5
+SKIP:
+ADDI R6, R0, #6

@@ -1,0 +1,8 @@
+; Cache hits, misses and LRU replacement (Member 4).
+; Run with cache_size = 32, block_size = 16  ->  2 blocks.
+L.D F0, 0(R0)      ; block 0: compulsory miss
+L.D F2, 8(R0)      ; block 0: hit
+L.D F4, 16(R0)     ; block 1: compulsory miss (cache now full)
+L.D F6, 0(R0)      ; block 0: hit -> block 1 is now least recently used
+L.D F8, 32(R0)     ; block 2: miss, evicts block 1 (LRU), not block 0
+L.D F10, 16(R0)    ; block 1: miss again (it was evicted), evicts block 0

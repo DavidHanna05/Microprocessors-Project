@@ -54,6 +54,7 @@ class BranchStation:  # One B station entry
         self.checkpoint_id = None  # Register Qi checkpoint taken at issue (restored on a misprediction)
         self.remaining = None  # Execution cycles left (None = not started)
         self.taken = None  # Real outcome, None until execution ends
+        self.resolved = False  # True once the outcome was used (end of execute); the station frees at write
 
 
 class BranchUnit(Component):  # The B stations plus the predictor
@@ -120,6 +121,7 @@ class BranchUnit(Component):  # The B stations plus the predictor
                 if station.remaining == 0:  # Last cycle: start S, latency L ends in S+L-1
                     station.record.exec_end = cycle  # Status table
                     station.taken = self._outcome(station)  # Taken or not
+        self._resolve_finished(cycle)  # The outcome is known now: resolve in this same cycle (no write stage)
 
     def _can_start(self, station, cycle):  # True if the branch may begin executing this cycle
         if station.qj is not None or station.qk is not None:  # Still waiting for an operand
@@ -141,7 +143,7 @@ class BranchUnit(Component):  # The B stations plus the predictor
 
     def can_execute(self, record):  # Means "may WRITE": False while an older branch is unresolved
         for station in self.stations:
-            if station.busy and station.record.issue_no < record.issue_no:  # A busy station = not resolved yet
+            if station.busy and not station.resolved and station.record.issue_no < record.issue_no:  # Unresolved
                 return False  # The result must wait (TA's ruling: no writes before the branch resolves)
         return True
 
@@ -152,9 +154,11 @@ class BranchUnit(Component):  # The B stations plus the predictor
                 station.free_from = cycle + 1  # Freed this cycle, usable from the next one
                 return
 
-    def write_result(self, cycle):  # Phase 1: branches that finished executing resolve (exec_end + 1)
-        finished = [s for s in self.stations  # Busy, executed, and ended in an earlier cycle
-                    if s.busy and s.taken is not None and s.record.exec_end < cycle]
+    def _resolve_finished(self, cycle):  # End of execute: every branch whose comparison is done resolves now.
+        # A branch writes no value, so it needs no write-result cycle: it resolves in its last execute cycle and,
+        # because issue runs after execute, the correct path issues in that same cycle (team decision).
+        finished = [s for s in self.stations  # Busy and executed (this cycle or earlier)
+                    if s.busy and not s.resolved and s.taken is not None and s.record.exec_end <= cycle]
         finished.sort(key=lambda s: s.record.issue_no)  # Oldest first (a sorted copy: safe to change stations)
         for station in finished:
             if not station.busy:  # Cleared by an older branch's flush earlier in this loop
@@ -168,7 +172,6 @@ class BranchUnit(Component):  # The B stations plus the predictor
         instruction = record.instruction  # The program line (index, target_index)
         taken = station.taken  # Real outcome
         correct = taken == station.predicted_taken  # Was the prediction right?
-        record.write_cycle = cycle  # Shown in the status table (branches do not use the CDB)
         self.predictor.update(taken)  # 2-bit counter learns the real outcome
         registers = self.engine.get("registers")  # Holds the Qi checkpoint of this branch
         if correct:  # Right path: nothing to undo
@@ -184,8 +187,14 @@ class BranchUnit(Component):  # The B stations plus the predictor
             "actual": "taken" if taken else "not taken",  # What happened
             "correct": correct, "flushed": not correct,  # A wrong guess always flushes
         })
-        station.clear()  # Free the station
-        station.free_from = cycle + 1  # Freed this cycle, usable from the next one
+        station.resolved = True  # Outcome used now; the station itself frees in its write-result cycle
+
+    def write_result(self, cycle):  # Phase 1: a resolved branch leaves its station the cycle after execute,
+        for station in self.stations:  # like every other station (freed in its write cycle, reusable next cycle)
+            if station.busy and station.resolved and station.record.exec_end < cycle:
+                station.record.write_cycle = cycle  # Write column: the cycle its station is freed
+                station.clear()
+                station.free_from = cycle + 1
 
     def flush(self, after_issue_no):  # Misprediction: drop branches issued after the mispredicted one
         cycle = self.engine.cycle  # flush gets no cycle argument

@@ -1,0 +1,39 @@
+; Longer CDB conflict test (Member 1): several instructions want the one CDB at once.
+; Default config: ADDI/SUBI 1, ADD.D/SUB.D 2, MUL.D 10 cycles; F4 = 2.0, F6 = 1.5, all else 0.
+;
+; Rule (engine/cdb.py): one CDB per cycle; the OLDEST instruction (lowest issue order)
+; writes first. Losers keep their result in the station and try again the next cycle.
+; Exec end never moves; only the write cycle is delayed.
+;
+; What this program checks:
+;   cycle 6       2-way: A1 (ADD.D F2, older) beats I1 (ADDI R2).
+;   cycle 9       SUBI R3 waits for R2, so the lost write delays its start (8, not 7).
+;   cycles 16-19  A1, A2, A3 all end in cycle 15 (all waited for F0), so 3 want cycle 16.
+;                 They write one per cycle in issue order: A1 16, A2 18, A3 19.
+;   cycle 17      M2 ends in 16 and is OLDER than the waiting A2/A3, so M2 writes in 17
+;                 even though A2/A3 have been waiting since 16 (issue age, not arrival).
+;   Stations are reused the cycle after they write (I1 written 3 -> reused in 4,
+;   A1 written 6 -> reused in 7).
+;
+;   #  Instruction          Station  Issue  Start  End  Write
+;   1  ADDI R1, R0, #8      I1       1      2      2    3
+;   2  MUL.D F0, F4, F6     M1       2      3      12   13
+;   3  ADD.D F2, F4, F6     A1       3      4      5    6     wins cycle 6
+;   4  ADDI R2, R1, #1      I1       4      5      5    7     loses cycle 6 to A1
+;   5  SUBI R3, R2, #2      I2       5      8      8    9     waits for R2 (written 7)
+;   6  MUL.D F16, F2, F4    M2       6      7      16   17    beats waiting A2, A3 in 17
+;   7  ADD.D F10, F0, F4    A1       7      14     15   16    wins cycle 16
+;   8  SUB.D F12, F0, F6    A2       8      14     15   18    loses 16 (A1), 17 (M2)
+;   9  ADD.D F14, F0, F0    A3       9      14     15   19    loses 16, 17, 18
+;
+; Final registers (finished after cycle 19):
+;   R1 = 8, R2 = 9, R3 = 7, F0 = 3.0, F2 = 3.5, F10 = 5.0, F12 = 1.5, F14 = 6.0, F16 = 7.0
+ADDI R1, R0, #8
+MUL.D F0, F4, F6
+ADD.D F2, F4, F6
+ADDI R2, R1, #1
+SUBI R3, R2, #2
+MUL.D F16, F2, F4
+ADD.D F10, F0, F4
+SUB.D F12, F0, F6
+ADD.D F14, F0, F0

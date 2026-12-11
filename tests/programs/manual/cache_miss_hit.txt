@@ -1,0 +1,21 @@
+; Cache miss, hit and eviction in Tomasulo mode (Member 4; IMPLEMENTATION_PLAN.md §7.1).
+; Run with: cache size = 16 B, block size = 16 B (ONE block), load buffers = 1,
+; hit latency = 1, miss penalty = 10 (the defaults). Everything else default.
+;
+; Addressing (fully associative): block number = address // 16 is the tag, offset = address % 16.
+;   0(R0)  -> address 0  -> block 0, offset 0
+;   8(R0)  -> address 8  -> block 0, offset 8   (same block as the first load)
+;   16(R0) -> address 16 -> block 1, offset 0   (the cache is full, so block 0 is evicted)
+;
+; With one load buffer the loads run one after another, so each access sees the cache
+; exactly as the previous load left it (issue stalls until L1 is free again).
+;
+;   #  Instruction      Station  Issue  Start  End  Write   Cache
+;   1  L.D F0, 0(R0)    L1       1      2      12   13      miss: 1 + 10 = 11 cycles (2..12)
+;   2  L.D F2, 8(R0)    L1       14     15     15   16      hit:  1 cycle, same block
+;   3  L.D F4, 16(R0)   L1       17     18     28   29      miss: evicts block 0
+;
+; Totals: 1 hit, 2 misses (hit rate 33.3%). The cache ends holding block 1 only.
+L.D F0, 0(R0)
+L.D F2, 8(R0)
+L.D F4, 16(R0)

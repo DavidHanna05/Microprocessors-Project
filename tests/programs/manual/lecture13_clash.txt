@@ -1,0 +1,15 @@
+; Lecture 13, Part 2, slide 26: four loads/stores that all use effective address 24.
+; R1=14, R2=12, R3=10, R4=8, so 10+14 = 12+12 = 14+10 = 16+8 = 24.
+; (Address 24, not the slide's 20: an 8-aligned double lines up with one row of the
+;  Memory panel, whose Double column reads aligned 8-byte words.)
+; Each one is NOT issued while the one before it is still in its buffer (slides 32-34):
+;   S.D after L.D = WAR, L.D after S.D = RAW, S.D after S.D = WAW.
+; Expected: F0 = old value at 24, F2 = F1, memory at 24 ends as F3.
+ADDI R1, R0, #14
+ADDI R2, R0, #12
+ADDI R3, R0, #10
+ADDI R4, R0, #8
+L.D F0, 10(R1)
+S.D F1, 12(R2)
+L.D F2, 14(R3)
+S.D F3, 16(R4)

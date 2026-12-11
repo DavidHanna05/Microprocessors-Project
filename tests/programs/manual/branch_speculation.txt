@@ -1,0 +1,37 @@
+; Member 5 - branch test 1: partial speculation, holding and flushing (one branch, BNE).
+; Default config: F4 = 2.0, F6 = 1.5 preloaded; memory 0-79 = 4,2,3,6,5,10,7,8,9,9.
+;
+; Loop condition: LW R3, 68(R1) reads the HIGH word of a double (non-zero for 9.0 at 64
+; and 72) and 0 at 84 (past the initial data). So the loop runs 3 times (R1 = 0, 8, 16).
+; That load misses in the cache, so the BNE waits a long time for R3 and the guessed
+; path gets far ahead of it.
+;
+; The predictor starts at 11:
+;   BNE #1, #2: R3 != 0 -> taken      -> guess right (11 -> 11), the guessed path is kept
+;   BNE #3:     R3 == 0 -> not taken  -> MISPREDICT  (11 -> 10), 4th iteration flushed
+;
+; Cases shown (Tomasulo mode):
+;   1. ALU work on the guessed path EXECUTES before the BNE resolves (ADD.D F10, ADDI R1)
+;      but its CDB write is held until the cycle after the BNE's exec end
+;      (log: "result ready, write held: unresolved branch").
+;   2. Loads/stores on the guessed path are issued but do not start their cache access
+;      until the BNE resolves (log: "waiting: unresolved branch").
+;   3. Right guess: the held instructions continue; nothing is lost.
+;   4. Wrong guess: the 4th iteration is flushed (grey, struck through):
+;      - its ADD.D F10 and ADDI R1 executed but never wrote: F10 = 6.00, R1 = 24;
+;      - its S.D (address 56) never wrote: memory 56-63 stays 8.00;
+;      - its MUL.D renamed F2; after the flush Qi(F2) points back to the 3rd-iteration
+;        MUL.D, so DIV.D after the loop reads F2 = 6.00 and gives F12 = 3.00.
+;   5. The correct path (DIV.D) issues the cycle after the BNE's exec end.
+;
+; Expected final values (both modes): R1 = 24, R3 = 0, F0 = 3.00, F2 = 6.00, F10 = 6.00,
+;   F12 = 3.00; memory 32 = 8.00, 40 = 4.00, 48 = 6.00, 56 = 8.00 (unchanged).
+LOOP:
+ADD.D F10, F10, F4
+L.D F0, 0(R1)
+MUL.D F2, F0, F4
+S.D F2, 32(R1)
+LW R3, 68(R1)
+ADDI R1, R1, #8
+BNE R3, R0, LOOP
+DIV.D F12, F2, F4
