@@ -83,7 +83,7 @@ def ins(index, opcode, dest=None, src1=None, src2=None, immediate=None, raw=""):
 
 
 def double_bytes(value):  # Memory preload dict {address: byte} for one double at address 0
-    return dict(enumerate(struct.pack(">d", value)))
+    return dict(enumerate(struct.pack("<d", value)))
 
 
 def run(program, latencies=None, build=build_with_fakes, **config_values):  # Runs a program to the end; returns the engine
@@ -177,7 +177,7 @@ class TestCache(unittest.TestCase):
         engine = run(program, cache_hit_latency=1, cache_miss_penalty=10, block_size=16)
         self.assertEqual(stages(engine, 0).count("MEM"), 1 + 10)  # Miss
         self.assertEqual(stages(engine, 1).count("MEM"), 1)  # Same block: hit
-        self.assertEqual(stages(engine, 1), ["IF", "ID"] + ["s"] * 10 + ["EX", "MEM", "WB"])  # Waits in ID, no freeze
+        self.assertEqual(stages(engine, 1), ["IF", "ID", "EX"] + ["s"] * 10 + ["MEM", "WB"])  # Waits in EX behind the miss
         self.assertEqual(len(engine.get("cache").accesses), 2)  # Each load calls the cache exactly once
 
     def test_store_miss_takes_full_cache_time(self):  # Stores are timed and counted too, then really written
@@ -185,7 +185,7 @@ class TestCache(unittest.TestCase):
         engine = run(program, fp_registers={"F2": 6.0}, cache_hit_latency=1, cache_miss_penalty=10)
         self.assertEqual(stages(engine, 0).count("MEM"), 1 + 10)  # Miss: hit latency + penalty
         self.assertEqual(engine.get("cache").accesses, [(16, [(1, "miss")])])  # One counted access, block 1
-        self.assertEqual(engine.get("memory").read_bytes(16, 8), struct.pack(">d", 6.0))  # All 8 bytes written
+        self.assertEqual(engine.get("memory").read_bytes(16, 8), struct.pack("<d", 6.0))  # All 8 bytes written
 
     def test_hit_latency_above_one(self):
         program = [ins(0, "L.D", "F0", "R1", immediate=0)]
@@ -201,7 +201,7 @@ class TestValues(unittest.TestCase):
         registers = engine.current()["components"]["registers"]
         self.assertEqual(registers["F0"], 4.0)
         self.assertEqual(registers["F2"], 10.0)
-        self.assertEqual(engine.get("memory").read_bytes(16, 8), struct.pack(">d", 10.0))  # All 8 bytes
+        self.assertEqual(engine.get("memory").read_bytes(16, 8), struct.pack("<d", 10.0))  # All 8 bytes
 
     def test_load_after_store_miss_reads_the_stored_value(self):  # The load must not read before the store writes
         from core.pipeline import build_pipeline  # Also with Member 4's real cache
@@ -250,7 +250,7 @@ class TestEngine(unittest.TestCase):
         start_bytes = engine.get("memory").read_bytes(8, 8)  # Default memory: 2.0 at 8-15 (clarification 12)
         engine.run()
         first_table = engine.current()["components"]["pipeline"]["rows"]
-        self.assertEqual(engine.get("memory").read_bytes(8, 8), struct.pack(">d", 4.0))  # Store happened
+        self.assertEqual(engine.get("memory").read_bytes(8, 8), struct.pack("<d", 4.0))  # Store happened
         engine.reset()
         start = engine.current()
         self.assertEqual(start["cycle"], 0)
@@ -346,7 +346,7 @@ class TestIntegerOps(unittest.TestCase):  # Integer ALU ops use the same rules a
         self.assertEqual(reg(engine, "F0"), 2.0)  # Address 8 holds 2.0 at startup (clarification 12)
 
     def test_load_to_load_address_one_stall(self):  # A loaded base register only exists after MEM
-        engine = run_text("LD R1, 80(R0)\nL.D F0, 0(R1)", memory_preload={87: 16})  # Bytes 80-87 = 16
+        engine = run_text("LD R1, 80(R0)\nL.D F0, 0(R1)", memory_preload={80: 16})  # Bytes 80-87 = 16 (little-endian)
         self.assertEqual(reg(engine, "R1"), 16)
         self.assertEqual(stages(engine, 1), ["IF", "ID", "s", "EX", "MEM", "WB"])
         self.assertEqual(reg(engine, "F0"), 3.0)  # Address 16 holds 3.0
@@ -414,7 +414,7 @@ class TestBranches(unittest.TestCase):  # Outcome known at the end of ID; 2-bit 
                 self.assertEqual(rows[1]["cells"], {2: "IF"})  # Fetched during the branch's ID, then removed
                 self.assertTrue(rows[1]["flushed"])
                 self.assertEqual(rows[2]["cells"], {3: "IF", 4: "ID", 5: "EX", 6: "MEM", 7: "WB"})  # Target next
-                self.assertEqual(engine.get("memory").read_bytes(0, 8), struct.pack(">d", 4.0))  # Memory unchanged
+                self.assertEqual(engine.get("memory").read_bytes(0, 8), struct.pack("<d", 4.0))  # Memory unchanged
                 self.assertEqual((reg(engine, "R5"), reg(engine, "R6")), (0, 9))  # Register unchanged
                 self.assertEqual(pipeline_of(engine)["branches"],
                                  ["BEQ R0, R0, END: predicted not taken, was taken: mispredicted, 1 flushed"])
@@ -519,9 +519,37 @@ class TestStructuralRule(unittest.TestCase):  # MEM: only loads/stores conflict;
         self.assertEqual(cycle_of(engine, 0, "MEM"), 4)  # L.D uses memory in 4 and 5
         self.assertEqual(cycle_of(engine, 1, "MEM"), 6)  # The store waits after EX until memory is free
 
+    def test_a_stall_stalls_everything_behind_it(self):  # ADDI waits for WB: BNE and the next ADD.D wait too
+        engine = run_text("ADDI R1, R0, #0\nADDI R2, R0, #3\nLOOP: ADD.D F2, F2, F4\nADDI R1, R1, #1\n"
+                          "BNE R1, R2, LOOP\nADD.D F8, F2, F6")
+        rows = pipeline_of(engine)["rows"]
+        self.assertEqual(rows[3]["cells"][8], "s")  # ADDI R1 waits after MEM (ADD.D writes back in 8)
+        self.assertEqual(rows[4]["cells"][8], "s")  # so BNE stalls in that cycle too
+        self.assertEqual(rows[5]["cells"][8], "s")  # and so does the ADD.D fetched behind it
+        for cycle in range(1, engine.cycle + 1):  # Whenever someone stalls, every younger one in flight stalls
+            stalled = [i for i, r in enumerate(rows) if r["cells"].get(cycle) == "s"]
+            if stalled:
+                for r in rows[stalled[0] + 1:]:
+                    if cycle in r["cells"]:
+                        self.assertEqual(r["cells"][cycle], "s", f"cycle {cycle}: {r['instruction']}")
+
+    def test_store_miss_starts_only_after_its_value(self):  # The cache access waits for MUL.D, even on a miss
+        engine = run_text("MUL.D F2, F4, F4\nS.D F2, 32(R0)", cache_miss_penalty=10)
+        self.assertGreater(cycle_of(engine, 1, "MEM"), cycle_of(engine, 0, "M10"))  # MEM after the last M stage
+        self.assertEqual(stages(engine, 1).count("MEM"), 11)  # Then the whole miss (1 + 10)
+
+    def test_stall_in_ex_stalls_everything_behind_it(self):  # Nobody passes an instruction stalled in EX
+        engine = run_text("ADDI R5, R0, #1\nSW R5, 104(R0)\nSW R5, 112(R0)\nADDI R1, R0, #100", cache_miss_penalty=10)
+        self.assertEqual(stages(engine, 2)[:4], ["IF", "ID", "EX", "s"])  # Waits in EX while the first store misses
+        self.assertGreaterEqual(cycle_of(engine, 3, "EX"), cycle_of(engine, 2, "MEM"))  # ADDI enters EX only after it
+        self.assertLess(cycle_of(engine, 3, "MEM"), cycle_of(engine, 2, "WB"))  # ADDI uses no memory: it passes
+        # through MEM while the store is still using memory (only loads/stores conflict in MEM)
+        self.assertEqual(engine.get("registers").read("R1")[0], 100)
+
     def test_loop_write_back_conflict_every_iteration(self):  # ADD.D / ADDI / BNE, 3 iterations
         engine = run_text("LOOP: ADD.D F2, F2, F4\nADDI R1, R1, #1\nBNE R1, R2, LOOP", int_registers={"R2": 3})
-        self.assertEqual(engine.cycle, 16)  # ADDI waits once after MEM for ADD.D's write-back; nothing else waits
+        self.assertEqual(engine.cycle, 19)  # ADDI waits once after MEM for ADD.D's write-back, and that stall
+        # stalls everything behind it too (BNE in ID, the next ADD.D in IF): one cycle per iteration
         self.assertEqual(stages(engine, 1), ["IF", "ID", "EX", "MEM", "s", "WB"])
 
 
@@ -530,7 +558,8 @@ class TestTutorial2Exercise2WithIntegerOps(unittest.TestCase):  # Exercise 2 wit
     # table. Rule: MEM conflicts only between loads/stores; only ONE write-back per cycle (integer or FP).
     # Derived: every instruction moves normally; only the write-back waits. ADD.D's WB would be 11, the same
     # cycle as MUL.D's -> it waits once after MEM (s 11, WB 12). DADDI R7 and R8 write back in 9 and 10 (free).
-    # L.D must write F2 after ADD.D (WAW, WB 12) -> it waits in ID, EX 11, MEM 12, WB 13.
+    # L.D must write F2 after ADD.D (WAW, WB 12) -> it waits in ID in 9, EX 10, then ADD.D's stall in 11
+    # stalls it too (s 11), MEM 12, WB 13.
     TEXT = ("MUL.D F0, F4, F6\nDADDI R5, R5, #1\nDADDI R6, R6, #1\nADD.D F2, F4, F6\n"
             "DADDI R7, R7, #1\nDADDI R8, R8, #1\nL.D F2, 0(R2)")
     DERIVED = {
@@ -540,7 +569,7 @@ class TestTutorial2Exercise2WithIntegerOps(unittest.TestCase):  # Exercise 2 wit
         3: {4: "IF", 5: "ID", 6: "A1", 7: "A2", 8: "A3", 9: "A4", 10: "MEM", 11: "s", 12: "WB"},
         4: {5: "IF", 6: "ID", 7: "EX", 8: "MEM", 9: "WB"},
         5: {6: "IF", 7: "ID", 8: "EX", 9: "MEM", 10: "WB"},
-        6: {7: "IF", 8: "ID", 9: "s", 10: "s", 11: "EX", 12: "MEM", 13: "WB"},
+        6: {7: "IF", 8: "ID", 9: "s", 10: "EX", 11: "s", 12: "MEM", 13: "WB"},
     }
 
     def test_simulator_matches_derived_table(self):
@@ -575,7 +604,8 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
     # ADD.D: fetched at 4; A1..A4 in 6-9, MEM 10. Its WB would be 11, the same cycle as MUL.D's (one write-back
     #        per cycle) -> it waits once after MEM (s 11) and writes back in 12.
     # Placeholders: each only takes an IF and an ID cycle.
-    # L.D: writes F2 like ADD.D, so its WB must come after ADD.D's WB (12) -> waits in ID, EX 11, MEM 12, WB 13.
+    # L.D: writes F2 like ADD.D, so its WB must come after ADD.D's WB (12) -> waits in ID in 9, EX 10; ADD.D's
+    #      stall in 11 stalls it too (s), then MEM 12, WB 13.
     DERIVED = {
         0: {1: "IF", 2: "ID", 3: "M1", 4: "M2", 5: "M3", 6: "M4", 7: "M5", 8: "M6", 9: "M7", 10: "MEM", 11: "WB"},
         1: {2: "IF", 3: "ID"},
@@ -583,7 +613,7 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
         3: {4: "IF", 5: "ID", 6: "A1", 7: "A2", 8: "A3", 9: "A4", 10: "MEM", 11: "s", 12: "WB"},
         4: {5: "IF", 6: "ID"},
         5: {6: "IF", 7: "ID"},
-        6: {7: "IF", 8: "ID", 9: "s", 10: "s", 11: "EX", 12: "MEM", 13: "WB"},
+        6: {7: "IF", 8: "ID", 9: "s", 10: "EX", 11: "s", 12: "MEM", 13: "WB"},
     }
 
     # The printed solution's rows for the three real instructions (the placeholders are not in its timing list)
@@ -599,7 +629,7 @@ class TestTutorial2Exercise2(unittest.TestCase):  # Practice Assignment 2 (Winte
     # ADD.D). MUL.D is identical.
     DIFFERENCES = [
         (3, 11, "s", "WB"), (3, 12, "WB", ""),
-        (6, 9, "s", "EX"), (6, 10, "s", "MEM"), (6, 11, "EX", "WB"), (6, 12, "MEM", ""), (6, 13, "WB", ""),
+        (6, 9, "s", "EX"), (6, 10, "EX", "MEM"), (6, 11, "s", "WB"), (6, 12, "MEM", ""), (6, 13, "WB", ""),
     ]
 
     def setUp(self):

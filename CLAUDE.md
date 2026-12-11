@@ -52,7 +52,7 @@ These were posted after this file was first written. Where anything below in thi
     hit latency + miss penalty on a miss); its own L.D/S.D latency is not added (see below).
 11. **Register preload:** the user must be able to preload integer and FP registers (already planned).
 12. **Memory initialization and display** (Members 3 and 4): memory is byte-addressable and at startup
-    the first 80 bytes hold these 10 doubles, 8 bytes each (IEEE 754, big-endian like the rest of our
+    the first 80 bytes hold these 10 doubles, 8 bytes each (IEEE 754, little-endian like the rest of our
     memory): addresses 0-7 = 4.0, 8-15 = 2.0, 16-23 = 3.0, 24-31 = 6.0, 32-39 = 5.0, 40-47 = 10.0,
     48-55 = 7.0, 56-63 = 8.0, 64-71 = 9.0, 72-79 = 9.0. The evaluators will check the **bytes** after
     initialization and after a store (all 8 bytes must change correctly). **Memory shows the binary
@@ -134,8 +134,9 @@ instruction, `#` before immediates optional, spaces optional, case-insensitive, 
 comments (`;` or `//`) ignored.
 
 **Memory and cache:**
-- Memory is a byte array (one byte per address), **big-endian**: the most significant byte is at the
-  lowest address. Floats use IEEE 754 (`struct` formats `>f` 4 bytes, `>d` 8 bytes).
+- Memory is a byte array (one byte per address), **little-endian**: the least significant byte is at the
+  lowest address (`ENDIAN` in core/memory.py). Floats use IEEE 754 (`struct` formats `<f` 4 bytes, `<d` 8 bytes).
+  So 9.0 at 64-71 is `00 00 00 00 00 00 22 40`: `LW 64` reads 0 and `LW 68` reads its high word.
   LW/SW/L.S/S.S access 4 bytes, LD/SD/L.D/S.D access 8 bytes. LW sign-extends to 64 bits.
 - Effective address = offset + base register.
 - At startup memory holds the 10 doubles of clarification 12 at addresses 0-79 (before
@@ -181,6 +182,11 @@ and redirect the issue unit to the correct instruction.
   or FP (stores and branches write no register, so they do not count).
   On a conflict the **oldest goes first**. MEM conflict: the younger load/store stalls in ID. WB conflict: the
   younger moves through EX and MEM normally, then waits after MEM (`s`) and writes back in the next free cycle.
+  A stall stalls everything behind it: in a cycle where an instruction shows `s`, every younger instruction
+  in the pipeline also shows `s` and nothing is fetched. Integer ops, loads, stores and branches share one EX
+  stage: while an older one is in EX, the next one waits in ID, so nobody passes a stalled instruction. A load/store whose memory is busy waits in
+  EX (`s`); instructions that do not use memory pass through MEM even while a load/store uses it. FP ops use
+  their own pipelined units.
   Writes to the same register stay in program order (WAW, younger stalls in ID, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2). <!-- changed: relaxed rule, Tutorial 2 Ex 2 note "cycle 10 is ok" -->
 - **Loads/stores in regular mode:** EX lasts the configured L.D/S.D latency (address calculation,
   1 cycle by default); **MEM** lasts the same cache time as in Tomasulo (hit latency, + miss penalty on
@@ -326,11 +332,11 @@ Shared GUI pieces (Member 4 step 1, Member 5 step 1) come first because every pa
 1. **Memory** (`core/memory.py`, `Memory(Component)`): `bytearray(config.memory_size)`, first the 10
    default doubles at 0-79 (clarification 12), then `config.memory_preload` on top; `read_bytes`,
    `write_bytes`, range checks.
-   *Test:* bytes 0-7 equal `struct.pack(">d", 4.0)` (`40 10 00 00 00 00 00 00`), bytes 72-79 hold 9.0;
+   *Test:* bytes 0-7 equal `struct.pack("<d", 4.0)` (`00 00 00 00 00 00 10 40`), bytes 72-79 hold 9.0;
    write then read 4 bytes; out of range raises `ValueError`.
-2. **Value conversion:** `value_to_bytes` / `bytes_to_value` / `store_value`, big-endian, LW
+2. **Value conversion:** `value_to_bytes` / `bytes_to_value` / `store_value`, little-endian, LW
    sign-extended, LD 64-bit signed, L.S/L.D IEEE 754.
-   *Test:* 10000 as LW → `00 00 27 10`; -1 as LW → `FF FF FF FF` → -1; 2.5 as L.D round-trips.
+   *Test:* 10000 as LW → `10 27 00 00`; -1 as LW → `FF FF FF FF` → -1; 2.5 as L.D round-trips.
 3. **Buffers** (`core/load_store.py`, `LoadStoreBuffers(Component)`): L1.. and S1.. entries (Busy,
    Address, V, Q for stores, remaining, record); `accept`, `on_cdb` for store values, `snapshot`.
    *Test:* fill all load buffers; store waiting on `M1` receives the value.

@@ -25,7 +25,7 @@ def fill_memory_table(table, memory, view):  # Fills a table with columns addres
     for i, value in enumerate(memory[key]):  # One row per group, value already computed by core/memory.py
         start = size * i  # First address of this group (0, 8, 16, ... or 0, 4, 8, ...)
         group = data[start:start + size]  # The 8 (or 4) bytes of this row
-        binary_bytes = " ".join(f"{byte:08b}" for byte in group)  # Each byte as 8 bits, e.g. "01000000 00010000 ..."
+        binary_bytes = " ".join(f"{byte:08b}" for byte in group)  # Each byte as 8 bits, in address order, e.g. "00000000 ... 00010000 01000000"
         table.insert("", "end", values=(f"{start}-{start + size - 1}", binary_bytes, cell_text(value)))
 
 

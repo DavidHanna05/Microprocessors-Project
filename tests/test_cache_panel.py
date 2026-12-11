@@ -24,11 +24,12 @@ class TestCachePanel(unittest.TestCase):
     def test_render_slots_and_counters(self):
         self.panel.render(preview_snapshot())  # One valid slot (block 0), one invalid
         rows = self.rows()
-        self.assertEqual(len(rows), 2)  # One row per slot
-        valid, empty = rows
-        self.assertEqual(valid[:4], ("0", "Yes", "0", "0-15"))
-        self.assertTrue(valid[4].startswith("40 10"))  # 4.0 = 40 10 00 00 ...
-        self.assertIn("  40 00", valid[4])  # Second double (2.0) after a double space
+        self.assertEqual(len(rows), 3)  # Valid 16-byte block: two rows of 8 bytes; empty slot: one row
+        first, second, empty = rows
+        self.assertEqual(first[:4], ("0", "Yes", "0", "0-7"))
+        self.assertEqual(first[4], "00000000 " * 6 + "00010000 01000000")  # 4.0 in binary, little-endian
+        self.assertEqual(second[:4], ("", "", "", "8-15"))  # Same block, next 8 bytes
+        self.assertTrue(second[4].endswith("00000000 01000000"))  # 2.0 = ... 00 40
         self.assertEqual(empty[1:5], ("No", "-", "-", "-"))
         self.assertIn("Hits: 1", self.panel.summary.cget("text"))
         self.assertIn("Misses: 1", self.panel.summary.cget("text"))
@@ -39,7 +40,7 @@ class TestCachePanel(unittest.TestCase):
         slot = snapshot["components"]["cache"]["slots"][1]  # Second slot: a miss in progress
         slot.update({"valid": True, "filling": True, "block": 1, "start": 16, "end": 31})
         self.panel.render(snapshot)
-        self.assertEqual(self.rows()[1][1:5], ("Filling", "1", "16-31", "waiting for memory (miss)"))  # No data yet
+        self.assertEqual(self.rows()[2][1:5], ("Filling", "1", "16-31", "waiting for memory (miss)"))  # No data yet
 
     def test_missing_cache_key(self):
         self.panel.render(preview_snapshot())  # Fill first

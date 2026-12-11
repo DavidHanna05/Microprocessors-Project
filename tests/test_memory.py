@@ -26,12 +26,12 @@ class TestMemoryStep1(unittest.TestCase):  # Step 1: storing and reading raw byt
         expected = [4.0, 2.0, 3.0, 6.0, 5.0, 10.0, 7.0, 8.0, 9.0, 9.0]
         values = [memory.read_value(8 * i, "L.D") for i in range(10)]  # Read 0-7, 8-15, ..., 72-79
         self.assertEqual(values, expected)
-        self.assertEqual(memory.read_bytes(0, 8), bytes([0x40, 0x10, 0, 0, 0, 0, 0, 0]))  # 4.00 in IEEE 754
+        self.assertEqual(memory.read_bytes(0, 8), bytes([0, 0, 0, 0, 0, 0, 0x10, 0x40]))  # 4.00 in IEEE 754, little-endian
 
     def test_changing_16_to_6_gives_right_bytes(self):  # TA example: 3.00 at 16-23 becomes 6.00
         memory = make_memory()
         memory.store_value(16, 6.0, "S.D")
-        self.assertEqual(memory.read_bytes(16, 8), bytes([0x40, 0x18, 0, 0, 0, 0, 0, 0]))  # 6.00 in IEEE 754
+        self.assertEqual(memory.read_bytes(16, 8), bytes([0, 0, 0, 0, 0, 0, 0x18, 0x40]))  # 6.00 in IEEE 754, little-endian
         self.assertEqual(memory.read_value(8, "L.D"), 2.0)  # Neighbours untouched
         self.assertEqual(memory.read_value(24, "L.D"), 6.0)
 
@@ -74,12 +74,12 @@ class TestMemoryStep1(unittest.TestCase):  # Step 1: storing and reading raw byt
         self.assertEqual(len(snap["bytes"]), 16)
 
 
-class TestMemoryStep2(unittest.TestCase):  # Step 2: numbers <-> bytes (big-endian)
+class TestMemoryStep2(unittest.TestCase):  # Step 2: numbers <-> bytes (little-endian)
     def setUp(self):  # Runs before every test: a fresh memory
         self.memory = make_memory()
 
     def test_lw_10000(self):
-        self.assertEqual(self.memory.value_to_bytes(10000, "SW"), bytes([0x00, 0x00, 0x27, 0x10]))  # 10000 = 0x2710, big end first
+        self.assertEqual(self.memory.value_to_bytes(10000, "SW"), bytes([0x10, 0x27, 0x00, 0x00]))  # 10000 = 0x2710, little end first
 
     def test_lw_minus_one_round_trip(self):
         data = self.memory.value_to_bytes(-1, "SW")
@@ -94,15 +94,15 @@ class TestMemoryStep2(unittest.TestCase):  # Step 2: numbers <-> bytes (big-endi
 
     def test_sw_keeps_low_32_bits(self):
         data = self.memory.value_to_bytes(2**32 + 7, "SW")  # Too big for a word
-        self.assertEqual(data, bytes([0, 0, 0, 7]))  # Only the low 32 bits are stored
+        self.assertEqual(data, bytes([7, 0, 0, 0]))  # Only the low 32 bits are stored
 
     def test_double_2_5(self):
         data = self.memory.value_to_bytes(2.5, "S.D")
-        self.assertEqual(data, bytes([0x40, 0x04, 0, 0, 0, 0, 0, 0]))  # IEEE 754 double
+        self.assertEqual(data, bytes([0, 0, 0, 0, 0, 0, 0x04, 0x40]))  # IEEE 754 double, least significant byte first
         self.assertEqual(self.memory.bytes_to_value(data, "L.D"), 2.5)  # Round trip
 
     def test_single_2_5_and_rounding(self):
-        self.assertEqual(self.memory.value_to_bytes(2.5, "S.S"), bytes([0x40, 0x20, 0, 0]))  # IEEE 754 single
+        self.assertEqual(self.memory.value_to_bytes(2.5, "S.S"), bytes([0, 0, 0x20, 0x40]))  # IEEE 754 single
         back = self.memory.bytes_to_value(self.memory.value_to_bytes(0.1, "S.S"), "L.S")
         self.assertNotEqual(back, 0.1)  # 0.1 cannot be stored exactly in 4 bytes...
         self.assertAlmostEqual(back, 0.1, places=6)  # ...but it is very close
@@ -113,7 +113,7 @@ class TestMemoryStep2(unittest.TestCase):  # Step 2: numbers <-> bytes (big-endi
 
     def test_store_value_and_read_value(self):
         self.memory.store_value(16, 2.5, "S.D")  # What the memory window does
-        self.assertEqual(self.memory.read_bytes(16, 8), bytes([0x40, 0x04, 0, 0, 0, 0, 0, 0]))  # Bytes at 16..23
+        self.assertEqual(self.memory.read_bytes(16, 8), bytes([0, 0, 0, 0, 0, 0, 0x04, 0x40]))  # Bytes at 16..23
         self.assertEqual(self.memory.read_value(16, "L.D"), 2.5)
 
     def test_bad_opcode_and_bad_length(self):

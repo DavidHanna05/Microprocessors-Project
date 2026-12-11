@@ -232,7 +232,7 @@ class TestExecutionStep5(unittest.TestCase):  # Step 5: execution timing, result
         self.assertEqual(record.write_cycle, 13)
         self.assertEqual(memory.read_value(16, "L.D"), 6.0)  # Changes in the write cycle
         self.assertEqual([call[0] for call in cache.calls], ["begin_access", "finish_access", "write"])  # Start, data, write
-        self.assertEqual(cache.calls[2], ("write", 16, bytes([0x40, 0x18, 0, 0, 0, 0, 0, 0])))  # 6.0 written at 16
+        self.assertEqual(cache.calls[2], ("write", 16, bytes([0, 0, 0, 0, 0, 0, 0x18, 0x40])))  # 6.0 written at 16 (little-endian)
 
     def test_no_limit_on_memory_operations(self):  # Limit turned off: every ready load/store starts at once
         buffers, engine = make_buffers()
@@ -294,7 +294,7 @@ class TestExecutionStep5(unittest.TestCase):  # Step 5: execution timing, result
         for cycle in range(1, 5):
             run_cycle(buffers, engine, cycle)
         memory = engine.get("memory")
-        self.assertEqual(memory.read_bytes(16, 8), bytes([0x40, 0x04, 0, 0, 0, 0, 0, 0]))  # IEEE 754 for 2.5
+        self.assertEqual(memory.read_bytes(16, 8), bytes([0, 0, 0, 0, 0, 0, 0x04, 0x40]))  # IEEE 754 for 2.5 (little-endian)
         self.assertEqual(memory.read_value(16, "L.D"), 2.5)
 
     def test_ld_with_r_register_stays_integer(self):  # LD R1 is a real 64-bit integer load

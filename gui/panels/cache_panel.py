@@ -9,8 +9,9 @@ from tkinter import ttk  # Treeview: the table widget
 from gui.panel import ACCENT, ROW_BUSY, Panel, apply_theme  # Shared base class and pink theme
 
 # Table columns: (column id, heading, width in pixels)
-COLUMNS = [("slot", "Slot", 45), ("valid", "Valid", 50), ("block", "Block", 55),
-           ("addresses", "Addresses", 85), ("data", "Data (hex)", 560), ("last_used", "Last used", 75)]
+COLUMNS = [("slot", "Slot", 45), ("valid", "Valid", 62), ("block", "Block", 55),
+           ("addresses", "Addresses", 85), ("data", "Data (binary)", 580), ("last_used", "Last used", 75)]
+GROUP = 8  # Bytes shown per row: one double (8 bytes x 8 bits), like the memory window
 
 
 class CachePanel(Panel):  # Shows core/cache.py: counters and every slot
@@ -25,12 +26,12 @@ class CachePanel(Panel):  # Shows core/cache.py: counters and every slot
         keys = [key for key, heading, width in COLUMNS]  # Column ids for the Treeview
         self.table = ttk.Treeview(frame, columns=keys, show="headings", height=6)  # "headings": no tree column
         for key, heading, width in COLUMNS:  # Title and width of each column
-            anchor = "w" if key == "data" else "center"  # Hex bytes read best from the left
+            anchor = "w" if key == "data" else "center"  # Bits read best from the left
             self.table.heading(key, text=heading)
             self.table.column(key, width=width, minwidth=width, anchor=anchor, stretch=(key == "data"))
         self.table.tag_configure("valid", background=ROW_BUSY)  # Slots holding a block get a highlighted row
         self.table.tag_configure("filling", foreground="#6b7280", font=("Consolas", 9, "italic"))  # Miss in progress
-        xscroll = ttk.Scrollbar(frame, orient="horizontal", command=self.table.xview)  # Long hex rows
+        xscroll = ttk.Scrollbar(frame, orient="horizontal", command=self.table.xview)  # Long binary rows
         yscroll = ttk.Scrollbar(frame, orient="vertical", command=self.table.yview)  # Many slots
         self.table.configure(xscrollcommand=xscroll.set, yscrollcommand=yscroll.set)  # Table and bars move together
         self.table.grid(row=0, column=0, sticky="nsew")  # Table fills the frame
@@ -56,24 +57,29 @@ class CachePanel(Panel):  # Shows core/cache.py: counters and every slot
                 values = (slot["slot"], "Filling", slot["block"], str(slot["start"]) + "-" + str(slot["end"]),
                           "waiting for memory (miss)", slot["last_used"])
                 tags = ["filling"]  # Grey italic row
-            elif slot["valid"]:  # Slot holds a block
-                values = (slot["slot"], "Yes", slot["block"], str(slot["start"]) + "-" + str(slot["end"]),
-                          self._hex(slot["bytes"]), slot["last_used"])
-                tags = ["valid"]  # Pink row
+            elif slot["valid"]:  # Slot holds a block: one row per 8 bytes, in binary (same as memory)
+                data = slot["bytes"]
+                for offset in range(0, len(data), GROUP):  # e.g. block 0-15 -> rows 0-7 and 8-15
+                    first = offset == 0  # Slot, valid, block and last used only on the block's first row
+                    start = slot["start"] + offset
+                    end = min(start + GROUP, slot["start"] + len(data)) - 1
+                    values = (slot["slot"] if first else "", "Yes" if first else "", slot["block"] if first else "",
+                              str(start) + "-" + str(end), self._binary(data[offset:offset + GROUP]),
+                              slot["last_used"] if first else "")
+                    self.table.insert("", "end", values=values, tags=["valid"])  # Pink rows
+                continue  # Rows already added
             else:  # Empty slot
                 values = (slot["slot"], "No", "-", "-", "-", slot["last_used"])
                 tags = []
             self.table.insert("", "end", values=values, tags=tags)  # Add the line at the bottom
 
-    def _hex(self, data):  # Bytes as hex, 8 per group (one double per group), e.g. "40 10 00 ...  40 00 ..."
-        groups = []  # One text per 8 bytes
-        for i in range(0, len(data), 8):  # Start of each group
-            groups.append(" ".join(f"{b:02X}" for b in data[i:i + 8]))  # Two hex digits per byte
-        return "  ".join(groups)  # Two spaces between groups
+    @staticmethod
+    def _binary(data):  # Each byte as 8 bits, e.g. 4.0 -> "00000000 ... 00010000 01000000"
+        return " ".join(f"{b:08b}" for b in data)
 
 
 def preview_snapshot():  # Fake snapshot: block 0 (4.0, 2.0) cached, second slot empty
-    data = list(struct.pack(">d", 4.0) + struct.pack(">d", 2.0))  # Addresses 0-15 at startup
+    data = list(struct.pack("<d", 4.0) + struct.pack("<d", 2.0))  # Addresses 0-15 at startup (little-endian)
     return {"cycle": 3, "components": {"cache": {
         "block_size": 16, "num_slots": 2, "hits": 1, "misses": 1, "last_results": [[0, "hit"]],
         "slots": [{"slot": 0, "valid": True, "block": 0, "start": 0, "end": 15, "bytes": data, "last_used": 2},

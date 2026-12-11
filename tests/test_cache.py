@@ -1,6 +1,6 @@
 # Tests for core/cache.py (Member 4). Run: python -m unittest discover -s tests -t .
 
-import struct  # struct.pack(">d", x) gives the 8 big-endian bytes of a double
+import struct  # struct.pack("<d", x) gives the 8 little-endian bytes of a double
 import unittest  # Python's built-in test framework
 
 from core.cache import Cache  # The class under test
@@ -32,8 +32,8 @@ def make_cache(**config_values):  # Builds memory + cache; returns (cache, memor
     return cache, memory
 
 
-def d(x):  # Bytes of a double, big-endian
-    return struct.pack(">d", x)
+def d(x):  # Bytes of a double, little-endian (like core/memory.py)
+    return struct.pack("<d", x)
 
 
 class TestCache(unittest.TestCase):

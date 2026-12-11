@@ -9,14 +9,16 @@ from core.instruction import wrap_int  # Cuts an integer down to a fixed number 
 
 # How each memory opcode is stored in bytes: (struct format, is it a float?)
 # It converts the DATA value the instruction moves, not the instruction itself (instructions are never in memory)
-# e.g. S.D F2, 0(R1): the value in F2 becomes 8 bytes with struct.pack(">d", value), written at address R1 + 0
-# e.g. LW R3, 4(R1) with R1 = 0: bytes 00 00 27 10 at addresses 4..7 are read with struct.unpack(">i", ...) -> R3 = 10000
-# ">" = big-endian (most significant byte first fel address el small); i = 4-byte int signed, q = 8-byte int signed, f = 4-byte float, d = 8-byte float
+# e.g. S.D F2, 0(R1): the value in F2 becomes 8 bytes with struct.pack("<d", value), written at address R1 + 0
+# e.g. LW R3, 4(R1) with R1 = 0: bytes 10 27 00 00 at addresses 4..7 are read with struct.unpack("<i", ...) -> R3 = 10000
+# ENDIAN "<" = little-endian: the LEAST significant byte is at the lowest address (">" would be big-endian).
+# i = 4-byte int signed, q = 8-byte int signed, f = 4-byte float, d = 8-byte float
+ENDIAN = "<"  # The only place the byte order is chosen
 VALUE_FORMAT = {
-    "LW": (">i", False), "SW": (">i", False),  # Word: 4-byte signed integer
-    "LD": (">q", False), "SD": (">q", False),  # Double word: 8-byte signed integer
-    "L.S": (">f", True), "S.S": (">f", True),  # Single: 4-byte IEEE 754 float
-    "L.D": (">d", True), "S.D": (">d", True),  # Double: 8-byte IEEE 754 float
+    "LW": (ENDIAN + "i", False), "SW": (ENDIAN + "i", False),  # Word: 4-byte signed integer
+    "LD": (ENDIAN + "q", False), "SD": (ENDIAN + "q", False),  # Double word: 8-byte signed integer
+    "L.S": (ENDIAN + "f", True), "S.S": (ENDIAN + "f", True),  # Single: 4-byte IEEE 754 float
+    "L.D": (ENDIAN + "d", True), "S.D": (ENDIAN + "d", True),  # Double: 8-byte IEEE 754 float
 }
 
 # Required starting contents (TA clarification): 10 doubles, 8 bytes each, in addresses 0..79
@@ -38,7 +40,7 @@ class Memory(Component):  # Main memory: a row of boxes, one byte (0-255) per ad
         for i, value in enumerate(INITIAL_DOUBLES):  # i = 0, 1, 2, ... and value = 4.0, 2.0, 3.0, ...
             addr = i * 8  # Each double takes 8 bytes: value number i starts at address 8*i
             if addr + 8 <= size:  # Skip values that do not fit if the user chose a tiny memory
-                self.store_value(addr, value, "S.D")  # Write its 8 IEEE 754 bytes (big-endian)
+                self.store_value(addr, value, "S.D")  # Write its 8 IEEE 754 bytes (little-endian)
         for addr, value in engine.config.memory_preload.items():  # Bytes the user preloaded, address -> byte
             self.data[int(addr)] = int(value)  # int() in case they were typed as text in the GUI. data[addr] = value is a single byte, so 0-255
 
@@ -61,8 +63,8 @@ class Memory(Component):  # Main memory: a row of boxes, one byte (0-255) per ad
         self._check_range(addr, len(data))  # Every box written must exist. addr and num of bytes given
         self.data[addr:addr + len(data)] = bytes(data)  # Replace those boxes; bytes() also checks each is 0-255
 
-    def value_to_bytes(self, value, opcode):  # Number -> bytes, e.g. (10000, "SW") -> 00 00 27 10
-        fmt, is_float = _format_of(opcode)  # Which struct format to use.fmt like ">i" or ">d", is_float True for floats
+    def value_to_bytes(self, value, opcode):  # Number -> bytes, e.g. (10000, "SW") -> 10 27 00 00
+        fmt, is_float = _format_of(opcode)  # Which struct format to use.fmt like "<i" or "<d", is_float True for floats
         size = struct.calcsize(fmt)  # 4 or 8 bytes
         if is_float:
             value = float(value)  # An int typed by the user (e.g. 3) is stored as 3.0
@@ -71,14 +73,14 @@ class Memory(Component):  # Main memory: a row of boxes, one byte (0-255) per ad
             except OverflowError:  # Too big for 4 bytes (e.g. 1e300 with S.S)
                 return struct.pack(fmt, math.copysign(math.inf, value))  # Store +inf or -inf instead of crashing
         value = wrap_int(int(value), size * 8)  # Keep only the low 32 or 64 bits, like real MIPS (SW stores the low word).*8byte to bit then wrap keeps lower 32
-        return struct.pack(fmt, value)  # Two's complement, big-endian
+        return struct.pack(fmt, value)  # Two's complement, little-endian
 
     def bytes_to_value(self, data, opcode):  # Bytes -> number, e.g. (FF FF FF FF, "LW") -> -1
         fmt, _ = _format_of(opcode)  # Which struct format to use
         if len(data) != struct.calcsize(fmt):  # The caller must give exactly 4 or 8 bytes
             raise ValueError(f"{opcode} needs {struct.calcsize(fmt)} bytes, got {len(data)}")
         return struct.unpack(fmt, bytes(data))[0]  # unpack returns a tuple; [0] takes the single number
-        # LW: ">i" is signed, so FF FF FF FF gives -1 (sign-extended: a Python int has no fixed width)
+        # LW: "<i" is signed, so FF FF FF FF gives -1 (sign-extended: a Python int has no fixed width)
 
     def store_value(self, addr, value, opcode):  # Used by the memory window: put a typed number at addr
         self.write_bytes(addr, self.value_to_bytes(value, opcode))  # Translate to bytes, then write them

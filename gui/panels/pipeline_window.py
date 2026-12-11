@@ -39,9 +39,16 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
         frame = tk.LabelFrame(self, text="Stage table (s = stall)")
         frame.pack(fill="both", expand=True, padx=4, pady=2)
         table = ttk.Treeview(frame, show="headings", height=8)  # Columns are set in render (they grow)
-        across = ttk.Scrollbar(frame, orient="horizontal", command=table.xview)
+        # The Instruction and Cache columns always stay visible; the cycle columns scroll under them. The table
+        # shows as many cycles as fit and jumps to the newest one after every Next; the scrollbar shows older ones.
+        self.last_cycle = 0  # Newest cycle drawn
+        self.first_cycle = 1  # First cycle column shown
+        self.follow = True  # True: the newest cycle is at the right edge
+        self.across = across = ttk.Scrollbar(frame, orient="horizontal", command=self._scroll_cycles)
         down = ttk.Scrollbar(frame, orient="vertical", command=table.yview)
-        table.configure(xscrollcommand=across.set, yscrollcommand=down.set)  # Table moves the scrollbars
+        table.configure(yscrollcommand=down.set)  # Table moves the vertical scrollbar
+        table.bind("<Configure>", lambda event: self._show_cycles())  # Window resized: more or fewer cycles fit
+        table.bind("<Shift-MouseWheel>", lambda event: self._scroll_cycles("scroll", -event.delta // 120, "units"))
         across.pack(side="bottom", fill="x")
         down.pack(side="right", fill="y")
         table.pack(side="left", fill="both", expand=True)
@@ -98,6 +105,7 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
     def _fill_stages(self, rows, program, last_cycle):  # One row per instruction, one column per cycle
         table = self.stage_table
         cycles = list(range(1, last_cycle + 1))  # Column numbers of the cycles simulated so far
+        table["displaycolumns"] = "#all"  # Forget the shown cycles first: they may not exist in the new columns
         table["columns"] = [key for key, _, _ in FIXED_COLUMNS] + [str(c) for c in cycles]
         for key, heading, width in FIXED_COLUMNS:
             table.heading(key, text=heading)
@@ -112,6 +120,43 @@ class PipelineWindow(Panel):  # Shown by the main window instead of the Tomasulo
                          tags=["flushed"] if row.get("flushed") else [])  # Greyed if flushed
         for text in program[len(rows):]:  # Not fetched yet (e.g. everything at cycle 0): name only, empty cells
             table.insert("", "end", values=[text, ""] + [""] * len(cycles))
+        self.last_cycle = last_cycle
+        self.follow = True  # Every Next / Previous / Run shows the cycle just drawn
+        self._show_cycles()  # Scroll sideways to the newest cycle
+        items = table.get_children()
+        active = [i for i, row in enumerate(rows) if last_cycle in row["cells"]]  # Rows doing something now
+        if active:
+            table.see(items[active[-1]])  # Scroll down to the newest instruction in the pipeline
+
+    def _cycles_that_fit(self):  # How many cycle columns fit next to the fixed columns
+        width = self.stage_table.winfo_width()
+        if width <= 1:  # Not drawn yet (e.g. tests): show every cycle
+            return max(self.last_cycle, 1)
+        fixed = sum(w for _, _, w in FIXED_COLUMNS)
+        return max(1, (width - fixed) // CYCLE_WIDTH)
+
+    def _show_cycles(self):  # Shows the fixed columns plus the cycle columns from first_cycle on
+        fit = self._cycles_that_fit()
+        last = self.last_cycle
+        if self.follow:  # Newest cycle at the right edge
+            self.first_cycle = max(1, last - fit + 1)
+        self.first_cycle = max(1, min(self.first_cycle, max(1, last - fit + 1)))
+        shown = [str(c) for c in range(self.first_cycle, min(last, self.first_cycle + fit - 1) + 1)]
+        self.stage_table["displaycolumns"] = [key for key, _, _ in FIXED_COLUMNS] + shown
+        if last == 0:
+            self.across.set(0, 1)
+        else:  # Scrollbar thumb: which part of all the cycles is shown
+            self.across.set((self.first_cycle - 1) / last, min(1.0, (self.first_cycle - 1 + fit) / last))
+
+    def _scroll_cycles(self, action, amount, unit=None):  # The horizontal scrollbar was moved by the user
+        fit = self._cycles_that_fit()
+        if action == "moveto":  # Thumb dragged: amount is a fraction 0..1
+            self.first_cycle = int(float(amount) * self.last_cycle) + 1
+        else:  # Arrow click (units) or trough click (pages)
+            self.first_cycle += int(amount) * (fit if unit == "pages" else 1)
+        self.first_cycle = max(1, min(self.first_cycle, max(1, self.last_cycle - fit + 1)))
+        self.follow = self.first_cycle + fit - 1 >= self.last_cycle  # Back at the end: follow new cycles again
+        self._show_cycles()
 
     def _fill_memory(self, memory):  # Same rows as Member 3's memory window: binary bytes, 8 or 4 per row
         self.last_memory = memory  # Kept so the "Show as" drop-down can redraw this cycle

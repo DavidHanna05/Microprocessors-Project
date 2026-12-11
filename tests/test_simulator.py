@@ -36,7 +36,7 @@ class TestSimulator(unittest.TestCase):
     def test_brief_example_loop_results(self):  # F4 = 2, F6 = 1: each element becomes x*2 + 1
         engine = run("example_loop.txt", fp_registers={"F4": 2.0, "F6": 1.0})
         memory = engine.get("memory")
-        values = [struct.unpack(">d", memory.read_bytes(a, 8))[0] for a in range(0, 40, 8)]
+        values = [struct.unpack("<d", memory.read_bytes(a, 8))[0] for a in range(0, 40, 8)]
         self.assertEqual(values, [9.0, 5.0, 7.0, 13.0, 5.0])  # 4 iterations changed 0-31; 32-39 untouched
         self.assertEqual(engine.get("registers").read("R1"), (32, None))
         self.assertEqual(sum(r.iteration == 4 and r.instruction.opcode == "BNE" for r in engine.issued), 1)
