@@ -9,6 +9,9 @@ class BufferEntry:  # One row of the load or store buffer table
     # Make a new empty row with a name
     def __init__(self, tag):
         self.tag = tag  # Fixed name of this row, e.g. "L1" or "S2"; never changes
+        self.done_cycle = None  # Cycle its last instruction completed (wrote memory / the CDB)
+        self.done_address = None  # Bytes that instruction used, still checked for clashes in that cycle
+        self.done_size = None
         self.clear(free_from=1)  # Start empty, usable from cycle 1
 
     # Empty a row
@@ -25,6 +28,13 @@ class BufferEntry:  # One row of the load or store buffer table
         self.cache_results = None  # What the cache said at the start, e.g. [(1, "miss")] (shown in the GUI)
         self.record = None  # The IssuedInstruction in this row (its issue/execute/write cycles)
         self.free_from = free_from  # First cycle this row may accept a new instruction
+
+    # The instruction in this row completed: empty the row but remember its bytes for this cycle's clash check
+    def finish(self, cycle):  # Lecture 13 quiz: a load/store is "uncompleted" until the END of its write cycle
+        self.done_cycle = cycle  # So a clashing load/store can issue only from cycle + 1
+        self.done_address = self.address
+        self.done_size = self.size
+        self.clear(free_from=cycle + 1)  # Row is free for a new instruction next cycle
 
 
 # Limit turned OFF: any number of non-clashing loads/stores may execute at the same time (clashes are still
@@ -75,7 +85,7 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
         return self._free_entry(instruction, cycle) is not None
 
     # Does an earlier unfinished load/store use the same bytes?
-    def has_clash(self, instruction, address):  # Address clash check (Lecture 13, "Implementations: load/store")
+    def has_clash(self, instruction, address, cycle=None):  # Address clash check (Lecture 13, "Implementations")
         # Everything still in a buffer was issued earlier (issue is in program order) and is unfinished
         if instruction.op_type == OpType.LOAD:  # A load only checks the A field of the active stores
             others = self.stores  # Load after load is harmless (no one changes memory)
@@ -84,11 +94,14 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
         for entry in others:
             if entry.busy and overlaps(address, instruction.access_size, entry.address, entry.size):
                 return True  # Same memory bytes: issuing now could cause a RAW, WAR or WAW hazard in memory
+            if entry.done_cycle is not None and entry.done_cycle == cycle and \
+                    overlaps(address, instruction.access_size, entry.done_address, entry.done_size):
+                return True  # Completed THIS cycle (writing now): still uncompleted until the cycle ends (quiz 3)
         return False  # No conflict
 
     # Can this instruction come in now? (free row and no clash)
     def can_issue(self, instruction, address, cycle):  # Asked by the issue unit before accept()
-        return self.has_free(instruction, cycle) and not self.has_clash(instruction, address)  # Free row AND no clash
+        return self.has_free(instruction, cycle) and not self.has_clash(instruction, address, cycle)  # Free row, no clash
 
     # Put the instruction into a row
     def accept(self, record, address, v, q, cycle):  # Puts an issued load/store into a free row; returns its tag
@@ -172,7 +185,7 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
                 data = self.engine.get("memory").value_to_bytes(entry.v, data_opcode(entry.record.instruction))  # Value -> bytes
                 self.engine.get("cache").write(entry.address, data)  # The actual write: not counted, write-through to memory
                 entry.record.write_cycle = cycle  # Shown in the "Write" column (Lecture 13: S.D executes 16, writes 17)
-                entry.clear(free_from=cycle + 1)  # Row is free for a new store next cycle
+                entry.finish(cycle)  # Row is free for a new store next cycle; clashes wait until then too
 
     # Tell the CDB which loads have a value ready
     def ready_results(self, cycle):  # Asked by the CDB: loads whose value can be broadcast this cycle
@@ -183,7 +196,7 @@ class LoadStoreBuffers(Component):  # All load buffers (L1..) and store buffers 
     def release(self, tag, cycle):  # Called by the CDB after it broadcast this load's value
         for entry in self.loads:
             if entry.tag == tag:
-                entry.clear(free_from=cycle + 1)  # Free from next cycle
+                entry.finish(cycle)  # Free from next cycle; a clashing store waits until then too
 
     # Wrong branch: remove instructions issued after it
     def flush(self, after_issue_no):  # Wrong branch prediction: drop every load/store issued after the branch

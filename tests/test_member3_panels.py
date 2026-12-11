@@ -15,10 +15,10 @@ class TestDemoRun(unittest.TestCase):  # The demo program, end to end, without a
         rows = [(r.issue_cycle, r.exec_start, r.exec_end, r.write_cycle) for r in engine.issued]
         self.assertEqual(rows, [
             (1, 2, 12, 13),  # L.D F0, 0: miss (1 + 10 cycles), CDB in 13
-            (2, 3, 3, 4),  # L.D F2, 8: hit (block 0 already loaded by the first access)
+            (2, 3, 13, 14),  # L.D F2, 8: also a miss: block 0 is still on its way (arrives after the first miss)
             (3, 4, 14, 15),  # S.D 16: block 1 miss, executes 4..14, writes memory in 15
-            (15, 16, 16, 17),  # L.D F6, 16: address clash, issued only after the store left its buffer
-            (16, 17, 27, 28),  # L.D F8, 40: block 2 miss
+            (16, 17, 17, 18),  # L.D F6, 16: address clash, issued the cycle AFTER the store writes (quiz 3 rule)
+            (17, 18, 28, 29),  # L.D F8, 40: block 2 miss
         ])
         memory = engine.get("memory")
         self.assertEqual(memory.read_value(16, "L.D"), 6.0)  # Store changed 16-23 from 3.0 to 6.0
@@ -50,7 +50,7 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
         loads = [panel.load_table.item(i, "values") for i in panel.load_table.get_children()]
         self.assertEqual(len(loads), 3)  # One table row per load buffer
         self.assertEqual(loads[0][:4], ("L1", "Yes", "L.D", "0"))  # Tag, busy, op, address
-        self.assertEqual(loads[1][5], "block 0 hit")  # L.D F2 hit block 0
+        self.assertEqual(loads[1][5], "block 0 miss")  # L.D F2: block 0 booked by L1 but not arrived yet
         stores = [panel.store_table.item(i, "values") for i in panel.store_table.get_children()]
         self.assertEqual(stores[0][:5], ("S1", "Yes", "S.D", "16", "6.00"))  # Store row with its value
 
@@ -79,7 +79,7 @@ class TestPanels(unittest.TestCase):  # Draw real snapshots into the widgets
             window.open_memory()  # The Memory button
             self.assertIsInstance(window.memory_window, MemoryWindow)
             window.run_to_end()
-            self.assertEqual(window.cycle_label.cget("text"), "Cycle 28  (finished)")
+            self.assertEqual(window.cycle_label.cget("text"), "Cycle 29  (finished)")
             row = window.memory_window.table.item(window.memory_window.table.get_children()[2], "values")
             self.assertEqual(row, ("16-23", "01000000 00011000 00000000 00000000 00000000 00000000 00000000 00000000",
                                    "6.00"))  # Window followed the run

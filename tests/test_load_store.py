@@ -142,6 +142,19 @@ class TestClashesStep4(unittest.TestCase):  # Step 4: Lecture 13 address clashes
         self.buffers.accept(self.sd_f1, 20, 1.0, None, 1)
         self.assertTrue(self.buffers.can_issue(self.ld_f2.instruction, 40, 2))
 
+    def test_clash_lasts_until_the_end_of_the_write_cycle(self):  # Quiz 3 model answer: S.D waits for L.D
+        buffers, engine = make_buffers()  # (writes 10) and issues in 11, not in 10
+        store = make_record(1, "S.D", src1="R0", src2="F2")
+        buffers.accept(store, 16, 6.0, None, 1)  # Hit: executes 2, writes memory in 3
+        load = make_record(2, "L.D", dest="F0", src1="R0")
+        run_cycle(buffers, engine, 1)
+        run_cycle(buffers, engine, 2)
+        run_cycle(buffers, engine, 3)
+        self.assertEqual(store.write_cycle, 3)
+        self.assertFalse(buffers.can_issue(load.instruction, 16, 3))  # Still "uncompleted" in its write cycle
+        self.assertTrue(buffers.can_issue(load.instruction, 16, 4))  # Issues the cycle after
+        self.assertTrue(buffers.can_issue(load.instruction, 40, 3))  # Other addresses were never blocked
+
     def test_partial_overlap_counts(self):  # Byte ranges: SD at 16 touches 16..23
         self.buffers.accept(self.sd_f1, 16, 1.0, None, 1)
         lw = make_record(5, "LW", dest="R5", src1="R0", immediate=20)

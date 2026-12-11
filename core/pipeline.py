@@ -272,7 +272,9 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
 
     def _cache_time(self, row):  # cache.begin_access(addr, size) -> (cache_cycles, results); data comes at the end
         size = row.instruction.access_size  # 8 bytes (L.D, LD, S.D, SD) or 4 (LW, SW)
-        return self.engine.get("cache").begin_access(row.address, size)  # Counted: hit/miss, slot reserved
+        return self.engine.get("cache").begin_access(row.address, size, booked_is_hit=True)  # Counted: hit/miss.
+        # Timed in ID but used in MEM: an older miss on the same block always finishes its MEM first (memory in order),
+        # so a block it booked is there when this access reaches MEM -> hit (Tomasulo, which overlaps them, says miss)
 
     def _cache_read(self, row):  # Last MEM step of a load: cache.finish_access gives the bytes that arrived
         data = self.engine.get("cache").finish_access(row.address, row.instruction.access_size)

@@ -118,18 +118,26 @@ class Cache(Component):  # Fully associative: any block can go in any slot
         cycles, results = self.begin_access(addr, size)  # Count and time it
         return self.finish_access(addr, size), cycles, results  # Data at once
 
-    def begin_access(self, addr, size, owner=None):  # Start of a load/store: -> (cache_cycles, results), no data yet
+    def begin_access(self, addr, size, owner=None, booked_is_hit=False):  # Start of a load/store -> (cycles, results)
+        # booked_is_hit: regular pipeline only. It times an access in ID, but memory is used in program order, so a
+        # block booked by an older miss has always arrived before this access reaches MEM: it is a hit there.
         self._check_range(addr, size)  # Out-of-range address -> ValueError before anything changes
         cycles = 0  # Cache time for this access
         results = []  # (block, "hit"/"miss") for each block touched
         for block in self._blocks_touched(addr, size):  # One or two blocks
-            slot = self._find(block)  # Is the block already cached?
-            if slot is not None:  # Hit
+            slot = self._find(block)  # Is the block already cached (or on its way)?
+            if slot is not None and (not slot["filling"] or booked_is_hit):  # Hit: block in the cache (or will be)
                 entry = self._save_for_undo(slot, owner, "hit")  # Its LRU time changes: remember the old one
                 cycles += self.hit_latency  # Only the hit latency
                 self.hits += 1  # Count it
                 self._mark_changed(slot)  # Stamp the change
                 results.append((block, "hit"))
+            elif slot is not None:  # An earlier miss booked this block but its data has not arrived yet:
+                entry = self._save_for_undo(slot, owner, "miss")  # the block is NOT in the cache, so this is a
+                cycles += self.hit_latency + self.miss_penalty  # miss too: hit latency + miss penalty
+                self.misses += 1  # Count it
+                self._mark_changed(slot)  # Same slot, still filling (no second slot for the same block)
+                results.append((block, "miss"))
             else:  # Miss
                 slot = self._choose_victim()  # Slot that will hold the block (empty, or LRU)
                 entry = self._save_for_undo(slot, owner, "miss")  # Remember the block it held (may be evicted)

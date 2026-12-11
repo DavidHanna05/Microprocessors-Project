@@ -38,7 +38,7 @@ class FakeCache(Component):  # TODO(Member 4): replace with core.cache.Cache whe
         self.blocks = set()
         self.accesses = []  # (address, is_write, results) for every call, to check it is called once
 
-    def begin_access(self, addr, size, owner=None):  # Same as Member 4's Cache.begin_access: timed and counted
+    def begin_access(self, addr, size, owner=None, booked_is_hit=False):  # Same as Member 4's Cache.begin_access
         config = self.engine.config
         results, cycles = [], 0
         for block in range(addr // config.block_size, (addr + size - 1) // config.block_size + 1):
@@ -211,6 +211,14 @@ class TestValues(unittest.TestCase):
                 engine = run(program, build=build, fp_registers={"F4": 6.0}, cache_miss_penalty=10)  # Store misses
                 self.assertEqual(engine.get("memory").read_value(16, "L.D"), 6.0)  # Store wrote (memory held 3.0)
                 self.assertEqual(engine.get("registers").read("F8")[0], 6.0)  # Load got the stored value, not 3.0
+
+    def test_load_after_store_miss_hits_the_block_the_store_brought(self):  # Real cache: the store's miss
+        from core.pipeline import build_pipeline  # brings block 1 in before the load reaches MEM -> hit, 1 MEM cycle
+        program = [ins(0, "S.D", None, "R0", "F4", 16), ins(1, "L.D", "F8", "R0", immediate=16)]
+        engine = run(program, build=build_pipeline, fp_registers={"F4": 6.0}, cache_miss_penalty=10)
+        rows = engine.current()["components"]["pipeline"]["rows"]
+        self.assertEqual([tuple(result) for result in rows[1]["cache"]], [(1, "hit")])  # Block 1 is there by then
+        self.assertEqual(list(rows[1]["cells"].values()).count("MEM"), 1)  # Only the hit latency in MEM
 
     def test_register_written_only_at_wb(self):
         program = [ins(0, "ADD.D", "F2", "F0", "F4")]

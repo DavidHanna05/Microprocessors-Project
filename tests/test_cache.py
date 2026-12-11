@@ -37,6 +37,38 @@ def d(x):  # Bytes of a double, big-endian
 
 
 class TestCache(unittest.TestCase):
+    def test_block_on_its_way_is_not_a_hit(self):  # TA: a block reaches the cache only when its miss is over
+        cache, _ = make_cache(cache_size=64)
+        cycles1, results1 = cache.begin_access(112, 4, owner=1)  # SW 112: misses block 7, slot booked ("filling")
+        cycles2, results2 = cache.begin_access(116, 4, owner=2)  # SW 116, before the first miss is over
+        self.assertEqual(results1, [(7, "miss")])
+        self.assertEqual(results2, [(7, "miss")])  # Block 7 has not arrived: a miss, not a hit
+        self.assertEqual((cycles1, cycles2), (11, 11))  # Both pay hit latency + miss penalty
+        self.assertEqual((cache.hits, cache.misses), (0, 2))
+        booked = [slot for slot in cache.slots if slot["valid"] and slot["block"] == 7]
+        self.assertEqual(len(booked), 1)  # One slot for block 7, not two
+        self.assertTrue(booked[0]["filling"])  # Still waiting for memory
+        cache.finish_access(112, 4)  # The first miss is over: the block arrives
+        self.assertFalse(booked[0]["filling"])
+        cycles3, results3 = cache.begin_access(120, 4, owner=3)  # Now it really is in the cache
+        self.assertEqual((cycles3, results3), (1, [(7, "hit")]))
+
+    def test_regular_pipeline_counts_a_booked_block_as_a_hit(self):  # In order: the older miss finishes first
+        cache, _ = make_cache(cache_size=64)
+        cache.begin_access(16, 8)  # S.D 0(R1), R1 = 16: misses block 1
+        cycles, results = cache.begin_access(16, 8, booked_is_hit=True)  # L.D 0(R1), timed in ID
+        self.assertEqual((cycles, results), (1, [(1, "hit")]))  # It reaches MEM after the block arrived
+
+    def test_flushed_wait_on_booked_block_is_undone(self):  # A wrong-path access on a booked block
+        cache, _ = make_cache(cache_size=64)
+        cache.begin_access(112, 4, owner=1)  # Right path: misses block 7
+        cache.begin_access(116, 4, owner=5)  # Wrong path: also a miss on the booked block
+        cache.flush(after_issue_no=3)  # Branch #3 mispredicted: owner 5 is undone
+        self.assertEqual((cache.hits, cache.misses), (0, 1))  # Only the right-path miss is counted
+        booked = [slot for slot in cache.slots if slot["valid"] and slot["block"] == 7]
+        self.assertEqual(len(booked), 1)  # Block 7 is still booked for the right-path store
+        self.assertTrue(booked[0]["filling"])
+
     def test_1_starts_empty(self):
         cache, _ = make_cache()
         self.assertEqual(len(cache.slots), 2)  # 32 / 16 = 2 slots

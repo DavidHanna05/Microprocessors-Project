@@ -18,7 +18,7 @@ from gui.main_window import MainWindow  # The real GUI
 # (instruction, effective address, store value)
 PROGRAM = [
     (Instruction(0, "L.D", dest="F0", src1="R0", immediate=0, raw="L.D F0, 0(R0)"), 0, None),  # Miss, block 0: 4.00
-    (Instruction(1, "L.D", dest="F2", src1="R0", immediate=8, raw="L.D F2, 8(R0)"), 8, None),  # Hit, block 0: 2.00
+    (Instruction(1, "L.D", dest="F2", src1="R0", immediate=8, raw="L.D F2, 8(R0)"), 8, None),  # Miss too (block 0 still on its way): 2.00
     (Instruction(2, "S.D", src1="R0", src2="F4", immediate=16, raw="S.D F4, 16(R0)"), 16, 6.0),  # Writes 6.00 at 16-23
     (Instruction(3, "L.D", dest="F6", src1="R0", immediate=16, raw="L.D F6, 16(R0)"), 16, None),  # Clash: waits, reads 6.00
     (Instruction(4, "L.D", dest="F8", src1="R0", immediate=40, raw="L.D F8, 40(R0)"), 40, None),  # Miss, block 2: 10.00
