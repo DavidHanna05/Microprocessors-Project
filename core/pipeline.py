@@ -73,7 +73,7 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
         self.pc = 0  # Index of the next instruction to fetch
         self.step = 0  # Steps the pipeline has moved
         self.mem_taken = set()  # Steps in which a load/store uses memory (a cache miss reserves all its cycles)
-        self.wb_taken = {"R": set(), "F": set()}  # Steps in which each register file's write port is used
+        self.wb_taken = set()  # Steps in which some instruction writes back (only one write-back per cycle)
         self.last_memory_end = 0  # Last MEM step of the newest load/store (they use memory in order)
         self.predictor = TwoBitPredictor()  # One 2-bit counter (tests have one branch, clarification 7)
         self.branch_log = []  # One line per resolved branch, for the window
@@ -169,13 +169,14 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             return False  # MEM: only loads/stores really use memory; other instructions just pass through it
         if is_memory and mem <= self.last_memory_end:  # Loads/stores use memory in program order
             return False
-        file = self._written_file(instruction)  # "R", "F" or None (stores and branches write no register)
-        if file is not None and mem_end + 1 in self.wb_taken[file]:
-            return False  # WB: one write per register file per cycle (R and F files have their own write port)
         older_writer = self._producer(row, instruction.dest) if instruction.dest else None
         if older_writer is not None and mem_end + 1 <= older_writer.write_step:  # WAW: write after the older write
-            return False
-        self._make_plan(row, start, latency, mem, mem_end)  # All clear: fix the plan
+            return False  # (team answer Q5: stall in ID)
+        write_step = mem_end + 1  # WB right after MEM
+        if self._written_file(instruction) is not None:  # Stores and branches write no register
+            while write_step in self.wb_taken:  # WB: only ONE instruction writes back per cycle (integer or FP).
+                write_step += 1  # The older one has it: wait after MEM (s) and write back in the next free cycle
+        self._make_plan(row, start, latency, mem, mem_end, write_step)  # All clear: fix the plan
         return True
 
     @staticmethod
@@ -210,7 +211,7 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             return True  # Value is in the register file
         return producer.ready_step is not None and producer.ready_step < step  # None: not even planned yet
 
-    def _make_plan(self, row, start, latency, mem, mem_end):  # Writes down the stage of every remaining step
+    def _make_plan(self, row, start, latency, mem, mem_end, write_step):  # Writes down the stage of every remaining step
         op_type = row.instruction.op_type
         if op_type in UNIT_LETTER:  # FP unit: A1..An, M1..Mn or D1..Dn
             names = [f"{UNIT_LETTER[op_type]}{i}" for i in range(1, latency + 1)]
@@ -226,13 +227,14 @@ class RegularPipeline(Component):  # what is known about the whole pipeline
             row.plan[step] = "MEM"  # A cache miss keeps MEM busy for hit latency + penalty steps
             if op_type in (OpType.LOAD, OpType.STORE):
                 self.mem_taken.add(step)  # No other load/store may use memory in those steps
-        row.plan[mem_end + 1] = "WB"
+        for step in range(mem_end + 1, write_step):
+            row.plan[step] = STALL  # Waiting after MEM: an older instruction writes back in this step
+        row.plan[write_step] = "WB"
         row.exec_start = start
         row.mem_end = mem_end
-        row.write_step = mem_end + 1  # The register is written in this step
-        file = self._written_file(row.instruction)
-        if file is not None:
-            self.wb_taken[file].add(row.write_step)  # That register file's write port is busy in this step
+        row.write_step = write_step  # The register is written in this step
+        if self._written_file(row.instruction) is not None:  # Writes a register (not a store or branch)
+            self.wb_taken.add(row.write_step)  # No other instruction may write back in this step
         if op_type == OpType.LOAD:
             row.ready_step = mem_end  # Loaded value is forwarded after MEM
             self.last_memory_end = mem_end

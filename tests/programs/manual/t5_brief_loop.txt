@@ -1,4 +1,4 @@
-; Test 5: the example from the project description. TOMASULO ONLY (integer ops + branch).
+; Test 5: the example from the project description. Runs in both modes.
 ; Preload before running: F4 = 2.00, F6 = 1.00
 ADDI R1, R0, #0
 ADDI R2, R0, #32

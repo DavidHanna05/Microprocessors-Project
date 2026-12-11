@@ -1,5 +1,5 @@
 ; Test 6: a forward branch that is NOT taken. The counter starts at 11 (predict taken),
-; so the first prediction is wrong: the instructions at SKIP are issued, then flushed. TOMASULO ONLY.
+; so the first prediction is wrong: the instructions at SKIP are issued, then flushed. Runs in both modes.
 ADDI R1, R0, #1
 BEQ R1, R0, SKIP     ; R1 = 1, R0 = 0 -> not taken (predicted taken: mispredict)
 L.D F0, 8(R0)        ; F0 = 2.00 (correct path)

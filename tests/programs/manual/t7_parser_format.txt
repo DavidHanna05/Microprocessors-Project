@@ -1,4 +1,4 @@
-// Test 7: input format variations. TOMASULO ONLY. Expected result: R3 = 24, F2 = 8.00, memory 64-71 = 8.00 (was 9.00)
+// Test 7: input format variations. Runs in both modes. Expected result: R3 = 24, F2 = 8.00, memory 64-71 = 8.00 (was 9.00)
 addi r1, r0, 8          ; lowercase, no '#' before the immediate
 ADDI   R2,R0,#16        // extra spaces, no spaces after commas
 start: ADDI R3, R1, #16 ; label on the same line as the instruction

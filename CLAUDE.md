@@ -177,9 +177,11 @@ and redirect the issue unit to the correct instruction.
   - FP result → user: wait until the last FP stage ends, then forward.
   A stalled instruction repeats its stage as `s` and everything behind it stalls too.
 - **Structural hazards (detection hardware assumed):** MEM: only loads/stores conflict (only they use
-  memory; other instructions just pass through MEM); WB: one write per register file (R and F) per cycle.
-  On a conflict the **oldest goes first** and the younger stalls in ID (same rule as our CDB). Writes to the
-  same register stay in program order (WAW, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2). <!-- changed: relaxed rule, Tutorial 2 Ex 2 note "cycle 10 is ok" -->
+  memory; other instructions just pass through MEM); WB: only ONE instruction writes back per cycle, integer
+  or FP (stores and branches write no register, so they do not count).
+  On a conflict the **oldest goes first**. MEM conflict: the younger load/store stalls in ID. WB conflict: the
+  younger moves through EX and MEM normally, then waits after MEM (`s`) and writes back in the next free cycle.
+  Writes to the same register stay in program order (WAW, younger stalls in ID, Tutorial 2 Exercise 2: ADD.D F2 / L.D F2). <!-- changed: relaxed rule, Tutorial 2 Ex 2 note "cycle 10 is ok" -->
 - **Loads/stores in regular mode:** EX lasts the configured L.D/S.D latency (address calculation,
   1 cycle by default); **MEM** lasts the same cache time as in Tomasulo (hit latency, + miss penalty on
   a miss), using the real cache, so the cache panel works in this mode too.
