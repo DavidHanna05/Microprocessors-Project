@@ -1,0 +1,11 @@
+; Branch demo for the UI (Member 5): no loads/stores, so it runs before the cache exists.
+; Loop runs 3 times. Predictor starts at 11 (taken):
+;   BNE #1, #2: taken      -> guess right
+;   BNE #3:     not taken  -> MISPREDICT, wrong-path fetch flushed, then ADD.D F8 runs
+ADDI R1, R0, #0
+ADDI R2, R0, #3
+LOOP:
+ADD.D F2, F2, F4
+ADDI R1, R1, #1
+BNE R1, R2, LOOP
+ADD.D F8, F2, F6

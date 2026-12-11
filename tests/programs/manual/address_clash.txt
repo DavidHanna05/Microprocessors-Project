@@ -1,0 +1,5 @@
+; Address clash test program (Member 3): S.D followed by L.D to the same address.
+ADDI R1, R0, #16
+S.D F2, 0(R1)
+L.D F0, 0(R1)
+ADD.D F4, F0, F6

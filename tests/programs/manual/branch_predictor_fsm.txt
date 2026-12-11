@@ -1,0 +1,50 @@
+; Member 5 - branch test 2: every arrow of the 2-bit predictor + both kinds of mispredict.
+; Memory 100-139 starts at 0. The five SW put 1 in the words at 104, 112, 116, 120, 128.
+; The loop reads the 10 words at 100, 104, ..., 136; BEQ R3, R0 is TAKEN when the word
+; is 0, so its outcomes are:  T N T N N N T N T T
+;
+;  k  word  outcome  BEQ guess   bits         arrow           result
+;  0  100   T        T (11)      11 -> 11     11 taken        right
+;  1  104   N        T (11)      11 -> 10     11 not taken    MISPREDICT (guessed taken)
+;  2  108   T        T (10)      10 -> 11     10 taken        right
+;  3  112   N        T (11)      11 -> 10     11 not taken    MISPREDICT (guessed taken)
+;  4  116   N        T (10)      10 -> 00     10 not taken    MISPREDICT (guessed taken)
+;  5  120   N        N (00)      00 -> 00     00 not taken    right
+;  6  124   T        N (00)      00 -> 01     00 taken        MISPREDICT (guessed not taken)
+;  7  128   N        N (01)      01 -> 00     01 not taken    right
+;  8  132   T        N (00)      00 -> 01     00 taken        MISPREDICT (guessed not taken)
+;  9  136   T        N (01)      01 -> 11     01 taken        MISPREDICT (guessed not taken)
+;  All 8 arrows: 11T 11N 10T 10N 00T 00N 01T 01N.  BEQ ends at 11.
+;
+; BNE (loop back edge): taken 9 times (11 -> 11), not taken at the exit (11 -> 10, mispredict).
+;
+; Also shown (Tomasulo mode):
+;   - BEQ waits for a load (R3 comes from LW on the CDB).
+;   - Two branches, each with its own counter (branch panel: BEQ and BNE rows).
+;   - A wrong "taken" guess (k = 1, 3, 4) issued ADDI R1 (the SKIP path) in the resolve
+;     cycle: it is flushed and ADDI R4 issues next.
+;   - A wrong "not taken" guess (k = 6, 8, 9) issued ADDI R4: it EXECUTES before the BEQ
+;     resolves (partial speculation), is flushed and never writes. It had renamed R4, so
+;     Qi(R4) and R4 are rebuilt from the surviving writers: R4 = 5, R6 = 15.
+;   - A right "not taken" guess (k = 7): ADDI R4 executes at 70, the BEQ resolves at 71,
+;     so its write is held (log "result ready, write held") and happens at 72.
+;   - The loop exit: the BNE mispredicts and the 11th-iteration LW and BEQ are flushed.
+;
+; Expected final values (both modes): R1 = 140, R2 = 140, R3 = 0, R4 = 5 (five N),
+;   R5 = 1, R6 = 15; BEQ bits 11, BNE bits 10.
+ADDI R5, R0, #1
+SW R5, 104(R0)
+SW R5, 112(R0)
+SW R5, 116(R0)
+SW R5, 120(R0)
+SW R5, 128(R0)
+ADDI R1, R0, #100
+ADDI R2, R0, #140
+LOOP:
+LW R3, 0(R1)
+BEQ R3, R0, SKIP
+ADDI R4, R4, #1
+SKIP:
+ADDI R1, R1, #4
+BNE R1, R2, LOOP
+ADDI R6, R4, #10

@@ -49,7 +49,7 @@ def make_unit(branches=2):  # A BranchUnit with `branches` B stations
     return unit, engine
 
 
-def step(unit, engine, cycle):  # One cycle: write result, then execute (issue is done by hand)
+def step(unit, engine, cycle):  # One cycle: write result, then execute (branches resolve at the end of execute)
     engine.cycle = cycle
     unit.write_result(cycle)
     unit.execute(cycle)
@@ -114,7 +114,8 @@ class TestBranchUnit(unittest.TestCase):
         self.assertIsNone(r.exec_start)
         run_to_end(unit, engine, 5, 5)
         self.assertEqual((r.exec_start, r.exec_end), (5, 5))  # BNE latency 1
-        self.assertTrue(unit.stations[0].taken)  # 3 != 5
+        self.assertEqual(unit.log[0]["cycle"], 5)  # Resolved at the end of its execute cycle
+        self.assertEqual(unit.log[0]["actual"], "taken")  # 3 != 5
 
     def test_5_outcomes(self):
         cases = [("BNE", 1, 2, "R2", True), ("BNE", 2, 2, "R2", False),
@@ -125,18 +126,17 @@ class TestBranchUnit(unittest.TestCase):
             with self.subTest(op=op, vj=vj, vk=vk):
                 unit, engine = make_unit()
                 unit.accept(record(1, op, src2=src2), vj, vk, None, None, True, 1, 1)
-                run_to_end(unit, engine, 2, 2)
-                self.assertEqual(unit.stations[0].taken, expected)
+                run_to_end(unit, engine, 2, 2)  # Executes and resolves in 2
+                self.assertEqual(unit.log[0]["actual"], "taken" if expected else "not taken")
 
     def test_6_can_execute(self):
         unit, engine = make_unit()
         older = record(1, "ADD.D")  # Issued before the branch
         unit.accept(record(2), 1, 2, None, None, True, 1, 1)  # Branch #2 in B1
         younger = record(3, "ADD.D")  # Issued after the branch
-        run_to_end(unit, engine, 2, 2)  # The branch executes but is not resolved yet
-        self.assertFalse(unit.can_execute(younger))  # Must wait for the branch
+        self.assertFalse(unit.can_execute(younger))  # Branch not executed yet: the younger one must wait
         self.assertTrue(unit.can_execute(older))  # Older than the branch: may write
-        unit.release("B1", 3)  # Branch resolved
+        run_to_end(unit, engine, 2, 2)  # The branch executes and resolves in 2
         self.assertTrue(unit.can_execute(younger))
 
     def test_7_flush_younger_only(self):
@@ -174,7 +174,7 @@ class TestBranchUnit(unittest.TestCase):
                          ("B1", True, "I2", 0, "taken", None))  # BNEZ compares with 0
 
 
-class TestResolve(unittest.TestCase):  # write_result: resolve, update the counter, flush on a miss
+class TestResolve(unittest.TestCase):  # End of execute: resolve, update the counter, flush on a miss
     def branch(self, unit, issue_no, vj, predicted, checkpoint, cycle=1, index=7, target=2):  # Issues a BNEZ
         instr = Instruction(index=index, opcode="BNEZ", src1="R1", target_index=target, raw="BNEZ R1, LOOP")
         r = IssuedInstruction(issue_no=issue_no, instruction=instr, iteration=1, issue_cycle=cycle)
@@ -185,9 +185,8 @@ class TestResolve(unittest.TestCase):  # write_result: resolve, update the count
         unit, engine = make_unit()
         r = self.branch(unit, 3, vj=8, predicted=True, checkpoint=5)  # R1 = 8: taken, predicted taken
         unit.predictor.counter = 2  # Weakly taken, so the update is visible
-        for cycle in (2, 3):
-            step(unit, engine, cycle)  # Executes in 2, resolves in 3
-        self.assertEqual(r.write_cycle, 3)
+        step(unit, engine, 2)  # Executes in 2 and resolves at the end of 2
+        self.assertEqual(unit.log[0]["cycle"], 2)
         self.assertEqual(engine.get("registers").dropped, [5])
         self.assertEqual(engine.flushes, [])
         self.assertEqual(engine.get("issue").redirects, [])
@@ -199,18 +198,18 @@ class TestResolve(unittest.TestCase):  # write_result: resolve, update the count
         unit, engine = make_unit()
         r = self.branch(unit, 9, vj=0, predicted=True, checkpoint=4, index=7)  # R1 = 0: not taken
         younger = self.branch(unit, 10, vj=8, predicted=True, checkpoint=6, cycle=2)  # Wrong-path branch
-        for cycle in (2, 3):
-            step(unit, engine, cycle)
-        self.assertEqual(r.write_cycle, 3)
+        step(unit, engine, 2)  # Executes and resolves in 2 (flush and redirect happen now)
         self.assertEqual(engine.flushes, [9])  # Everything after issue 9 is dropped
         self.assertEqual(engine.get("registers").restored, [4])
         self.assertEqual(engine.get("issue").redirects, [8])  # index + 1
         self.assertEqual(unit.predictor.bits(), "10")  # 11 -> 10
-        self.assertEqual(unit.log[-1], {"cycle": 3, "issue_no": 9, "instruction": "BNEZ R1, LOOP",
+        self.assertEqual(unit.log[-1], {"cycle": 2, "issue_no": 9, "instruction": "BNEZ R1, LOOP",
                                         "predicted": "taken", "actual": "not taken",
                                         "correct": False, "flushed": True})
         self.assertIsNone(younger.write_cycle)  # Flushed, never resolved
-        self.assertTrue(unit.is_idle())  # Both stations empty
+        step(unit, engine, 3)  # The resolved branch leaves its station in its write cycle
+        self.assertEqual(r.write_cycle, 3)
+        self.assertTrue(unit.is_idle())  # Both stations empty (the younger one was flushed)
 
     def test_3_mispredicted_not_taken(self):
         unit, engine = make_unit()
@@ -226,8 +225,10 @@ class TestResolve(unittest.TestCase):  # write_result: resolve, update the count
         r = self.branch(unit, 1, vj=8, predicted=True, checkpoint=1)  # Issued in 1
         step(unit, engine, 2)  # Executes in 2 (latency 1)
         self.assertEqual(r.exec_end, 2)
-        self.assertIsNone(r.write_cycle)  # Not resolved in its own execute cycle
-        step(unit, engine, 3)  # exec_end + 1
+        self.assertEqual(unit.log[0]["cycle"], 2)  # Resolved at the end of its (last) execute cycle
+        self.assertTrue(unit.can_execute(record(2, "ADD.D")))  # Younger results may write from now on
+        self.assertIsNone(r.write_cycle)
+        step(unit, engine, 3)  # Write-result cycle: the station is freed, like any other station
         self.assertEqual(r.write_cycle, 3)
         self.assertFalse(unit.has_free(3))  # Freed in 3...
         self.assertTrue(unit.has_free(4))  # ...usable from 4
@@ -236,10 +237,10 @@ class TestResolve(unittest.TestCase):  # write_result: resolve, update the count
         unit, engine = make_unit()
         young = self.branch(unit, 6, vj=8, predicted=True, checkpoint=2, cycle=2)  # B1 holds the YOUNGER one
         old = self.branch(unit, 4, vj=8, predicted=True, checkpoint=1, cycle=1)  # B2 holds the older one
-        step(unit, engine, 3)  # Both execute in 3
-        step(unit, engine, 4)  # Both resolve in 4
+        step(unit, engine, 3)  # Both execute and resolve in 3
         self.assertEqual([e["issue_no"] for e in unit.log], [4, 6])  # Older first
         self.assertEqual(engine.get("registers").dropped, [1, 2])
+        step(unit, engine, 4)  # Both stations freed in 4
         self.assertEqual((old.write_cycle, young.write_cycle), (4, 4))
 
     def test_5b_younger_waits_for_older(self):
@@ -252,8 +253,9 @@ class TestResolve(unittest.TestCase):  # write_result: resolve, update the count
         self.assertIsNone(young.write_cycle)
         engine.cycle = 5
         unit.on_cdb("I1", 8)  # Older gets its operand in 5
-        for cycle in (6, 7):
-            step(unit, engine, cycle)  # Older executes in 6, both resolve in 7
+        step(unit, engine, 6)  # Older executes in 6: both resolve at the end of 6
+        self.assertEqual([e["cycle"] for e in unit.log], [6, 6])
+        step(unit, engine, 7)  # Both stations freed in 7
         self.assertEqual((old.write_cycle, young.write_cycle), (7, 7))
         self.assertEqual([e["issue_no"] for e in unit.log], [4, 6])
 

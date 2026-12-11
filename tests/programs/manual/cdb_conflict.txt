@@ -1,0 +1,15 @@
+; CDB conflict (Member 1): two instructions finish in the same cycle and both want the CDB.
+; Default latencies: ADD.D 2, ADDI/SUBI 1.
+;
+; Rule (engine/cdb.py): one CDB, the OLDEST instruction (lowest issue order) writes first;
+; the other keeps its result and writes in the next cycle.
+;
+;   #  Instruction         Station  Issue  Start  End  Write
+;   1  ADD.D F2, F4, F6    A1       1      2      3    4     wins the CDB in cycle 4
+;   2  ADDI R1, R0, #5     I1       2      3      3    5     also ready in cycle 4, loses
+;   3  SUBI R2, R1, #1     I2       3      6      6    7     waits for R1 (written in 5)
+;
+; Final registers: F2 = 3.5, R1 = 5, R2 = 4.
+ADD.D F2, F4, F6
+ADDI R1, R0, #5
+SUBI R2, R1, #1
